@@ -11,3 +11,5 @@ site/version
 site/nightly/
 site/releases/
 /target/
+
+.antigravity/
