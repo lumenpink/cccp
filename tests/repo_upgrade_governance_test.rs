@@ -8,12 +8,13 @@ fn test_cccp_repository_has_migrated_to_gost3_and_lilya21() {
     let gost_md = repo_root.join(".gost/GOST.md");
     assert!(
         gost_md.is_file(),
-        "CRÍTICO: .gost/GOST.md deve existir após a migração para GOST v3 e Lilya 2.1.0"
+        "CRÍTICO: .gost/GOST.md deve existir após a migração para GOST v3 e Lilya 2.2.0"
     );
     let gost_content = std::fs::read_to_string(&gost_md).expect("deve ler .gost/GOST.md");
     assert!(
-        gost_content.contains("2.1.0") && gost_content.to_lowercase().contains("lilya"),
-        ".gost/GOST.md deve referenciar o perfil Lilya 2.1.0"
+        (gost_content.contains("2.2.0") || gost_content.contains("2.1.0"))
+            && gost_content.to_lowercase().contains("lilya"),
+        ".gost/GOST.md deve referenciar o perfil Lilya 2.1.0+"
     );
 
     assert!(
