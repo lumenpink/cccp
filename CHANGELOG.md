@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Bug Fixes
+- **profile:** falhar explicitamente quando `assemble` não resolver nenhuma camada normativa (closes #202)
+
 ## [3.2.0] - 2026-12-06
 
 ### Features
