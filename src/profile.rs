@@ -821,7 +821,9 @@ pub fn assemble_rules_specs(root: &Path) -> io::Result<String> {
 pub fn assemble_gost_specs(root: &Path) -> io::Result<String> {
     let mut output = assemble_rules_specs(root)?;
     let gost_dir = root.join(".gost");
-    if gost_dir.is_dir() || root.join(".gost/profile.toml").is_file() || root.join("GOSTVER").is_file()
+    if gost_dir.is_dir()
+        || root.join(".gost/profile.toml").is_file()
+        || root.join("GOSTVER").is_file()
     {
         let _ = fs::create_dir_all(&gost_dir);
 
@@ -1032,7 +1034,8 @@ pub fn setup_gost_environment(
     }
 
     // 2. Definir .gost/profile.toml como SSOT declarativa
-    let target_url = normalize_profile_base_url(profile_override.unwrap_or(DEFAULT_PROFILE_BASE_URL));
+    let target_url =
+        normalize_profile_base_url(profile_override.unwrap_or(DEFAULT_PROFILE_BASE_URL));
     let existing_cfg = read_profile_config(root).ok();
     let target_ver = existing_cfg
         .as_ref()

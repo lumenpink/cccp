@@ -88,7 +88,7 @@ dependencies = [
 
 [[package]]
 name = "cccp"
-version = "3.2.0-dev.980+20261206.9a4d364"
+version = "3.2.0-dev.981+20261206.d43aaef"
 dependencies = [
  "clap",
  "clap_complete",

@@ -191,7 +191,11 @@ fn test_setup_gost_environment_with_profile_creates_profile_toml_without_gostver
     fs::write(root.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
 
     let res = cccp::profile::setup_gost_environment(root, Some("lilya"), false, &theme);
-    assert!(res.is_ok(), "setup_gost_environment falhou: {:?}", res.err());
+    assert!(
+        res.is_ok(),
+        "setup_gost_environment falhou: {:?}",
+        res.err()
+    );
 
     assert!(
         !root.join("GOSTVER").exists(),
