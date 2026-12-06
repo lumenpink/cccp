@@ -214,3 +214,57 @@ script = "return true"
         "Explicit tier in rule definition must be preserved by assemble"
     );
 }
+
+#[test]
+fn test_assemble_fails_explicitly_when_chain_is_empty_and_preserves_existing_gost_md() {
+    let dir = tempdir().expect("tempdir");
+    let p = dir.path();
+
+    fs::create_dir_all(p.join(".gost")).unwrap();
+    fs::write(
+        p.join(".gost").join("profile.toml"),
+        "url = \"http://127.0.0.1:9/invalido\"\nversion = \"2.3.0\"\n",
+    )
+    .unwrap();
+    fs::write(p.join(".gost").join("GOST.md"), "SENTINELA_INTACTA").unwrap();
+
+    let res = assemble_gost_specs(p);
+    assert!(
+        res.is_err(),
+        "assemble_gost_specs deve falhar explicitamente quando nenhuma camada for resolvida"
+    );
+    let err_msg = res.unwrap_err().to_string();
+    assert!(
+        err_msg.contains("127.0.0.1:9/invalido"),
+        "Mensagem de erro deve informar a URL tentada: {}",
+        err_msg
+    );
+
+    let gost_md_after = fs::read_to_string(p.join(".gost").join("GOST.md")).unwrap();
+    assert_eq!(
+        gost_md_after, "SENTINELA_INTACTA",
+        ".gost/GOST.md existente não deve ser sobrescrito ou truncado quando o assemble falhar"
+    );
+    assert!(
+        !p.join(".gost").join("rules.toml").exists(),
+        ".gost/rules.toml não deve ser criado quando nenhuma camada foi resolvida"
+    );
+}
+
+#[test]
+fn test_setup_gost_environment_fails_on_unreachable_profile_url() {
+    let dir = tempdir().expect("tempdir");
+    let p = dir.path();
+    let theme = cccp::cultural::Theme::with_color(false);
+
+    let res = cccp::profile::setup_gost_environment(
+        p,
+        Some("http://127.0.0.1:9/invalido/profile.toml"),
+        false,
+        &theme,
+    );
+    assert!(
+        res.is_err(),
+        "setup_gost_environment deve propagar erro quando assemble falhar ao resolver camadas"
+    );
+}
