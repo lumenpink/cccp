@@ -38,10 +38,10 @@ fn test_upgrade_fail_fast_below_valid_since() {
     let dir = tempdir().expect("tempdir");
     let p = dir.path();
 
-    // Repositório com versão 1.8.0 instalada
-    fs::create_dir_all(p.join(".rules")).unwrap();
+    // Repositório com versão 1.8.0 instalada em .gost/profile.toml
+    fs::create_dir_all(p.join(".gost")).unwrap();
     fs::write(
-        p.join(".rules/profile.toml"),
+        p.join(".gost/profile.toml"),
         "url = \"https://lilya.2lp.in\"\nversion = \"1.8.0\"\n",
     )
     .unwrap();
@@ -76,9 +76,9 @@ fn test_upgrade_dry_run_leaves_disk_untouched() {
     let dir = tempdir().expect("tempdir");
     let p = dir.path();
 
-    fs::create_dir_all(p.join(".rules")).unwrap();
+    fs::create_dir_all(p.join(".gost")).unwrap();
     fs::write(
-        p.join(".rules/profile.toml"),
+        p.join(".gost/profile.toml"),
         "url = \"https://lilya.2lp.in\"\nversion = \"2.0.0\"\n",
     )
     .unwrap();
@@ -107,8 +107,8 @@ Body delta 2.1.0.
         ".gost/UPGRADE.md não deve ser criado em dry-run"
     );
 
-    // Assegura que .rules/profile.toml não foi alterado
-    let cfg = fs::read_to_string(p.join(".rules/profile.toml")).unwrap();
+    // Assegura que .gost/profile.toml não foi alterado
+    let cfg = fs::read_to_string(p.join(".gost/profile.toml")).unwrap();
     assert!(
         cfg.contains("2.0.0"),
         "profile.toml deve permanecer com 2.0.0 em dry-run"
@@ -120,9 +120,9 @@ fn test_upgrade_linear_execution_writes_upgrade_md() {
     let dir = tempdir().expect("tempdir");
     let p = dir.path();
 
-    fs::create_dir_all(p.join(".rules")).unwrap();
+    fs::create_dir_all(p.join(".gost")).unwrap();
     fs::write(
-        p.join(".rules/profile.toml"),
+        p.join(".gost/profile.toml"),
         "url = \"https://lilya.2lp.in\"\nversion = \"2.0.0\"\n",
     )
     .unwrap();
@@ -155,11 +155,15 @@ Body delta 2.1.0 para teste de escrita.
     assert!(content.contains("Body delta 2.1.0 para teste de escrita"));
     assert!(content.contains("2.0.0 ➔ 2.1.0"));
 
-    // Assegura que .rules/profile.toml foi atualizado para 2.1.0
-    let cfg = fs::read_to_string(p.join(".rules/profile.toml")).unwrap();
+    // Assegura que .gost/profile.toml foi atualizado para 2.1.0 sem criar .rules/
+    let cfg = fs::read_to_string(p.join(".gost/profile.toml")).unwrap();
     assert!(
         cfg.contains("2.1.0"),
         "profile.toml deve ser atualizado para 2.1.0"
+    );
+    assert!(
+        !p.join(".rules").exists(),
+        ".rules não deve ser criado durante upgrade"
     );
 }
 

@@ -11,14 +11,30 @@ fn test_read_and_write_profile_toml() {
 
     let cfg = ProfileConfig {
         url: "https://lilya.2lp.in".to_string(),
-        version: "2.1.0".to_string(),
+        version: "2.2.0".to_string(),
+        languages: vec!["rust".to_string()],
+        locales: vec!["pt-br".to_string(), "en".to_string()],
     };
 
     write_profile_config(root, &cfg).expect("write profile.toml");
 
+    assert!(
+        root.join(".gost/profile.toml").is_file(),
+        ".gost/profile.toml must be written as SSOT"
+    );
+    assert!(
+        !root.join(".rules/profile.toml").exists(),
+        ".rules/profile.toml must NOT be created"
+    );
+
     let read_back = read_profile_config(root).expect("read profile.toml");
     assert_eq!(read_back.url, "https://lilya.2lp.in");
-    assert_eq!(read_back.version, "2.1.0");
+    assert_eq!(read_back.version, "2.2.0");
+    assert_eq!(read_back.languages, vec!["rust".to_string()]);
+    assert_eq!(
+        read_back.locales,
+        vec!["pt-br".to_string(), "en".to_string()]
+    );
 }
 
 #[test]
@@ -26,22 +42,24 @@ fn test_resolve_version_from_versions_json() {
     let sample_json = r#"{
         "standard": "lilya",
         "tier": "operational",
-        "latest": "2.1.0",
-        "versions": ["2.1.0", "2.0.0"]
+        "latest": "2.2.0",
+        "versions": ["2.2.0", "2.1.0", "2.0.0"]
     }"#;
 
     let latest = parse_latest_version_from_catalog(sample_json).expect("parse versions.json");
-    assert_eq!(latest, "2.1.0");
+    assert_eq!(latest, "2.2.0");
 }
 
 #[test]
-fn test_assemble_rules_into_dot_rules() {
+fn test_assemble_rules_into_dot_gost() {
     let dir = tempdir().unwrap();
     let root = dir.path();
 
     let cfg = ProfileConfig {
         url: "https://lilya.2lp.in".to_string(),
-        version: "2.1.0".to_string(),
+        version: "2.2.0".to_string(),
+        languages: vec!["rust".to_string()],
+        locales: vec![],
     };
     write_profile_config(root, &cfg).unwrap();
 
@@ -49,26 +67,25 @@ fn test_assemble_rules_into_dot_rules() {
     let assembled = assemble_rules_specs(root).expect("assemble rules");
     assert!(!assembled.is_empty());
 
-    let rules_dir = root.join(".rules");
+    let gost_dir = root.join(".gost");
     assert!(
-        rules_dir.join("RULES.md").is_file(),
-        "RULES.md must exist in .rules/"
-    );
-    assert!(
-        rules_dir.join("RULES.toml").is_file(),
-        "RULES.toml must exist in .rules/"
+        gost_dir.join("rules.toml").is_file(),
+        "rules.toml must exist in .gost/"
     );
 
-    // Must NOT generate legacy files
+    // Must NOT generate legacy .rules/ or legacy files
     assert!(
-        !rules_dir.join("rules.json").exists(),
+        !root.join(".rules").exists(),
+        ".rules directory must NOT be created for GOST v3"
+    );
+    assert!(
+        !gost_dir.join("rules.json").exists(),
         "rules.json must NOT be generated"
     );
     assert!(
-        !rules_dir.join("PROFILE.md").exists(),
+        !gost_dir.join("PROFILE.md").exists(),
         "PROFILE.md must NOT be generated"
     );
-    assert!(!root.join(".gost").exists(), ".gost must NOT be created");
 }
 
 #[test]

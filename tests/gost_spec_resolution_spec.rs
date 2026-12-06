@@ -181,3 +181,79 @@ version: "2.1.0" # versao alvo
     assert_eq!(ver, "2.1.0");
     assert_eq!(prof, "kollontai");
 }
+
+#[test]
+fn test_setup_gost_environment_with_profile_creates_profile_toml_without_gostver() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    let theme = cccp::cultural::Theme::with_color(false);
+
+    fs::write(root.join("Cargo.toml"), "[package]\nname = \"demo\"\n").unwrap();
+
+    let res = cccp::profile::setup_gost_environment(root, Some("lilya"), false, &theme);
+    assert!(res.is_ok(), "setup_gost_environment falhou: {:?}", res.err());
+
+    assert!(
+        !root.join("GOSTVER").exists(),
+        "setup com --profile não deve recriar GOSTVER"
+    );
+    assert!(
+        !root.join(".rules").exists(),
+        "setup não deve criar .rules/ legado"
+    );
+    assert!(
+        root.join(".gost/profile.toml").is_file(),
+        "setup deve criar .gost/profile.toml"
+    );
+
+    let cfg = cccp::profile::read_profile_config(root).expect("ler .gost/profile.toml");
+    assert!(
+        cfg.url.starts_with("https://lilya.2lp.in"),
+        "url inesperada: {}",
+        cfg.url
+    );
+
+    let meta_raw = fs::read_to_string(root.join(".gost/metadata.json")).unwrap();
+    let meta_json: serde_json::Value = serde_json::from_str(&meta_raw).unwrap();
+    assert_eq!(
+        meta_json.get("schema_version").and_then(|v| v.as_str()),
+        Some("1.0.0"),
+        ".gost/metadata.json deve declarar schema_version = \"1.0.0\" (string)"
+    );
+}
+
+#[test]
+fn test_read_gostver_prioritizes_dot_gost_profile_toml() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+
+    fs::create_dir_all(root.join(".gost")).unwrap();
+    fs::write(
+        root.join(".gost/profile.toml"),
+        "url = \"https://lilya.2lp.in\"\nversion = \"2.2.0\"\nlanguages = [\"rust\", \"shell\"]\n",
+    )
+    .unwrap();
+
+    let (ver, prof, langs) = read_gostver(root);
+    assert_eq!(ver, "2.2.0");
+    assert_eq!(prof, "https://lilya.2lp.in");
+    assert_eq!(langs, "rust,shell");
+}
+
+#[test]
+fn test_set_active_profile_writes_dot_gost_profile_toml_without_gostver() {
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+
+    let updated = cccp::profile::set_active_profile(root, "kollontai")
+        .expect("set_active_profile deve funcionar sem GOSTVER");
+    assert!(updated.starts_with("https://kollontai.2lp.in"));
+    assert!(
+        !root.join("GOSTVER").exists(),
+        "set_active_profile não deve criar GOSTVER na raiz"
+    );
+    assert!(
+        root.join(".gost/profile.toml").is_file(),
+        "set_active_profile deve gravar em .gost/profile.toml"
+    );
+}
