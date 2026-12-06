@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Redirecionamento de Comandos Duplicados para o Gossnab (#199)
+- **cli,migration:** substituir `cccp ticket`, `cccp forge`, `cccp divan` e subcomandos de catálogo do `cccp repo` (`add`, `add-new`, `list`, `top`, `alias`, `push`, `rm`, `update-tickets`) por falha rápida redirecionando aos equivalentes em `gossnab` até a v4.0.0, preservando `cccp repo assemble` como Maestro local (closes #199)
+
 ### Depreciação de cccp repo new/init até v4.0.0
 - **cli,newrepo:** substituir a engine legada GOST v2 de `cccp repo new`/`init` por falha imediata (`fail-fast`) instruindo o comando equivalente em `gossnab new`, com remoção definitiva prevista para `cccp v4.0.0` (closes #198)
 
