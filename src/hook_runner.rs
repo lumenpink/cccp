@@ -436,7 +436,11 @@ pub fn run_pre_commit(repo: &GitRepo, theme: &Theme, verbose: u8) -> Result<i32,
         return Ok(1);
     }
 
-    if std::env::var("HOOK_ACTIVE").as_deref() == Ok("1") {
+    // HOOK_ACTIVE evita recursão entre hooks; CCCP_RELEASE_TAG preserva a versão limpa
+    // gravada por `cccp tag` (senão o pre-commit reescreveria VERSION para `-dev.<N>`).
+    if std::env::var("HOOK_ACTIVE").as_deref() == Ok("1")
+        || std::env::var("CCCP_RELEASE_TAG").as_deref() == Ok("1")
+    {
         return Ok(0);
     }
 

@@ -2,7 +2,7 @@
 
 use crate::cultural::Theme;
 use crate::git::GitRepo;
-use crate::semver_calc::{calculate_version, write_version_file};
+use crate::semver_calc::calculate_version;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -236,9 +236,14 @@ pub fn execute_release_tag(
         format!("v{clean_version}")
     };
 
-    // 2. Escrever versão limpa no arquivo VERSION
-    write_version_file(repo_root, &clean_version)
-        .map_err(|e| format!("Falha ao escrever VERSION: {e}"))?;
+    // 2. Escrever versão limpa no arquivo VERSION e sincronizar manifestos antes do Gate
+    fs::write(
+        repo_root.join("VERSION"),
+        format!("{}\n", clean_version.trim()),
+    )
+    .map_err(|e| format!("Falha ao escrever VERSION: {e}"))?;
+    let mut manifest_files =
+        crate::semver_calc::sync_project_manifests(repo_root, &clean_version).unwrap_or_default();
 
     // 3. Gerar e atualizar CHANGELOG.md
     let today = {
@@ -273,9 +278,12 @@ pub fn execute_release_tag(
         }
     }
 
-    // 4. Git add & commit
-    let manifest_files =
-        crate::semver_calc::sync_project_manifests(repo_root, &clean_version).unwrap_or_default();
+    // 4. Git add & commit (preserva os manifestos sincronizados no passo 2 + eventuais ajustes pós-gate)
+    manifest_files.extend(
+        crate::semver_calc::sync_project_manifests(repo_root, &clean_version).unwrap_or_default(),
+    );
+    manifest_files.sort();
+    manifest_files.dedup();
     let mut add_cmd = Command::new("git");
     add_cmd.args(["add", "VERSION"]).current_dir(repo_root);
     for f in &manifest_files {
@@ -301,6 +309,8 @@ pub fn execute_release_tag(
     commit_cmd
         .args(["commit", "-m", &commit_msg])
         .env("CCCP_MAESTRO_ACTIVE", "1")
+        // Sinaliza ao hook pre-commit que estamos selando uma release limpa (não sobrescrever VERSION para -dev.)
+        .env("CCCP_RELEASE_TAG", "1")
         .current_dir(repo_root);
     let commit_status = commit_cmd
         .status()
