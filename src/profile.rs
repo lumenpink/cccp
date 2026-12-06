@@ -635,19 +635,26 @@ pub fn fetch_language_spec_content(
 
 fn build_profile_start_url(cfg: &ProfileConfig) -> (String, String) {
     let is_local_file = Path::new(&cfg.url).is_file();
-    let (base_profile_url, is_legacy_profile_md) =
-        if !is_local_file && (cfg.url.starts_with("http://") || cfg.url.starts_with("https://")) {
-            if let Some(base) = cfg.url.strip_suffix("/profile.md") {
-                (base.to_string(), true)
-            } else {
-                (cfg.url.trim_end_matches('/').to_string(), false)
-            }
-        } else {
-            (cfg.url.trim_end_matches('/').to_string(), false)
-        };
-
-    let start_url = if (cfg.url.ends_with(".md") && !is_legacy_profile_md) || is_local_file {
+    // Normaliza aliases legados (ex.: "profiles/lumen.md", "lilya") antes de montar a URL versionada.
+    let effective_url = if is_local_file {
         cfg.url.clone()
+    } else {
+        resolve_profile_url(&cfg.url)
+    };
+    let (base_profile_url, is_legacy_profile_md) = if !is_local_file
+        && (effective_url.starts_with("http://") || effective_url.starts_with("https://"))
+    {
+        if let Some(base) = effective_url.strip_suffix("/profile.md") {
+            (base.to_string(), true)
+        } else {
+            (effective_url.trim_end_matches('/').to_string(), false)
+        }
+    } else {
+        (effective_url.trim_end_matches('/').to_string(), false)
+    };
+
+    let start_url = if (effective_url.ends_with(".md") && !is_legacy_profile_md) || is_local_file {
+        effective_url
     } else {
         format!("{}/{}/RULES.md", base_profile_url, cfg.version)
     };
