@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Padrão Lilya 2.3.0
+- **profile:** atualizar `DEFAULT_PROFILE_VERSION` de `2.2.0` para `2.3.0` após publicação das normas GOST `3.1.0`, Kollontai `2.3.0` e Lilya `2.3.0` (closes #200)
+
 ### Redirecionamento de Comandos Duplicados para o Gossnab (#199)
 - **cli,migration:** substituir `cccp ticket`, `cccp forge`, `cccp divan` e subcomandos de catálogo do `cccp repo` (`add`, `add-new`, `list`, `top`, `alias`, `push`, `rm`, `update-tickets`) por falha rápida redirecionando aos equivalentes em `gossnab` até a v4.0.0, preservando `cccp repo assemble` como Maestro local (closes #199)
 
