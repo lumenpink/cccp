@@ -8,7 +8,7 @@ use std::io::{self, Error, ErrorKind};
 use std::path::Path;
 
 pub const DEFAULT_PROFILE_BASE_URL: &str = "https://lilya.2lp.in";
-pub const DEFAULT_PROFILE_VERSION: &str = "2.2.0";
+pub const DEFAULT_PROFILE_VERSION: &str = "2.3.0";
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, Default)]
 pub struct ProfileConfig {
