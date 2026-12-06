@@ -211,11 +211,11 @@ fn test_assemble_updates_outdated_gostver_and_syncs_gost_artifacts() {
     let res = assemble_repo(p, false, false, &theme);
     assert!(res.is_ok(), "assemble_repo must succeed: {:?}", res.err());
 
-    // GOSTVER must be updated to canonical 2.0.0
+    // GOSTVER must be updated to canonical 3.1.0
     let gostver_content = fs::read_to_string(p.join("GOSTVER")).unwrap();
     assert!(
-        gostver_content.contains("GOST_VERSION=\"2.0.0\""),
-        "GOSTVER must be updated to 2.0.0 during assemble, but was: {}",
+        gostver_content.contains("GOST_VERSION=\"3.1.0\""),
+        "GOSTVER must be updated to 3.1.0 during assemble, but was: {}",
         gostver_content
     );
 
@@ -283,10 +283,10 @@ fn test_batch_assemble_propagates_gostver_update_and_handles_partial_failure() {
     assert_eq!(report.failed.len(), 1);
     assert_eq!(report.failed[0].0, "batch-repo-2");
 
-    // Repo 1 and 3 GOSTVER must now be 2.0.0
+    // Repo 1 and 3 GOSTVER must now be 3.1.0
     let g1 = fs::read_to_string(p1.join("GOSTVER")).unwrap();
-    assert!(g1.contains("GOST_VERSION=\"2.0.0\""));
+    assert!(g1.contains("GOST_VERSION=\"3.1.0\""));
 
     let g3 = fs::read_to_string(p3.join("GOSTVER")).unwrap();
-    assert!(g3.contains("GOST_VERSION=\"2.0.0\""));
+    assert!(g3.contains("GOST_VERSION=\"3.1.0\""));
 }
