@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Adoção de .gost/profile.toml como SSOT GOST v3
+- **profile,audit:** adotar `.gost/profile.toml` como SSOT declarativa no `assemble`, `profile get/set/upgrade`, `gost setup` e `read_gostver`, eliminando `GOSTVER` e `.rules/` (closes #197)
+
 ### Remoção de Injeção em composer.json e Migração de CI para Generic Packages
 - **newrepo,test:** completar scaffolding pós-Gossnab em `cmd_newrepo` e alinhar `repo_assemble_test` e `repo_upgrade_governance_test` ao GOST v3 (closes #191)
 - **test:** hermetizar `language_cascade_assemble_spec` contra dependência de rede na CI (closes #190)
