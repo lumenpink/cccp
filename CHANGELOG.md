@@ -1,5 +1,17 @@
 # Changelog
 
+## [3.2.1] - 2026-12-06
+
+### Bug Fixes
+- resolve legacy profile aliases (closes #203 - ph9)
+- **profile:** resolve legacy aliases on assemble (ref #203 - ph5)
+- fail fast on empty assemble chain (closes #202 - ph9)
+- **profile:** fail fast on empty assemble chain (ref #202 - ph5)
+
+### Testing
+- **profile:** align repo_assemble_test to 3.1.0 (ref #203 - ph4)
+- **profile:** add empty assemble chain guard test (ref #202 - ph4)
+
 ## [Unreleased]
 
 ### Bug Fixes
