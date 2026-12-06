@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Depreciação de cccp repo new/init até v4.0.0
+- **cli,newrepo:** substituir a engine legada GOST v2 de `cccp repo new`/`init` por falha imediata (`fail-fast`) instruindo o comando equivalente em `gossnab new`, com remoção definitiva prevista para `cccp v4.0.0` (closes #198)
+
 ### Adoção de .gost/profile.toml como SSOT GOST v3
 - **profile,audit:** adotar `.gost/profile.toml` como SSOT declarativa no `assemble`, `profile get/set/upgrade`, `gost setup` e `read_gostver`, eliminando `GOSTVER` e `.rules/` (closes #197)
 
