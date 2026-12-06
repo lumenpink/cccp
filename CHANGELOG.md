@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Bug Fixes
+- **profile:** resolver aliases legados (ex.: `profiles/lumen.md`) em `build_profile_start_url` e alinhar `repo_assemble_test` para GOST `3.1.0` (closes #203)
 - **profile:** falhar explicitamente quando `assemble` não resolver nenhuma camada normativa (closes #202)
 
 ## [3.2.0] - 2026-12-06
