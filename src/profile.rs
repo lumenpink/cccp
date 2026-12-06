@@ -881,7 +881,7 @@ pub fn assemble_gost_specs(root: &Path) -> io::Result<String> {
             let _ = fs::remove_file(gost_dir.join("UPGRADE.md"));
             let _ = fs::remove_dir_all(gost_dir.join("languages"));
         } else {
-            let _ = update_gostver_version(root, crate::newrepo::DEFAULT_GOST_VERSION);
+            let _ = update_gostver_version(root, "3.1.0");
         }
     }
     Ok(output)

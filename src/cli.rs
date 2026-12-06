@@ -1070,7 +1070,7 @@ pub enum CatalogSubcommands {
     Top(RepoTopArgs),
     /// Manage repository aliases in catalog
     Alias(CatalogAliasArgs),
-    /// Initialize and scaffold repository under strict GOST standard
+    /// [DEPRECATED até v4.0.0: use 'gossnab new'] Initialize and scaffold repository under GOST
     #[command(alias = "new")]
     Init(InitArgs),
     /// Push all clean repositories in catalog with pending commits
