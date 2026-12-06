@@ -686,6 +686,18 @@ pub fn assemble_rules_specs(root: &Path) -> io::Result<String> {
         }
     }
 
+    // Falha explícita antes de gravar .gost/GOST.md ou .rules/RULES.md para não truncar
+    // artefatos existentes nem omitir silenciosamente .gost/rules.toml em falha de URL/rede.
+    if chain.is_empty() {
+        return Err(Error::new(
+            ErrorKind::NotFound,
+            format!(
+                "Não foi possível resolver nenhuma camada normativa a partir de '{}' (url base '{}', versão '{}'). Verifique 'url'/'version' em .gost/profile.toml ou a conectividade de rede.",
+                start_url, base_profile_url, cfg.version
+            ),
+        ));
+    }
+
     let mut output = String::new();
     output.push_str("# ☭ Normas e Diretrizes Compiladas do Repositório\n\n");
     output.push_str("> **Aviso de Integridade:**\n");
@@ -954,8 +966,13 @@ pub fn handle_profile_command(
                         "  Alvo        : {}",
                         theme.dim(&target_path.display().to_string())
                     );
-                    // Automaticamente monta o perfil após definir
-                    let _ = assemble_gost_specs(root);
+                    // Automaticamente monta o perfil após definir e falha rápido se não resolver camadas
+                    assemble_gost_specs(root).map_err(|e| {
+                        format!(
+                            "Perfil salvo, mas falha ao montar especificações GOST: {}",
+                            e
+                        )
+                    })?;
                     Ok(())
                 }
                 Err(e) => Err(format!("Falha ao atualizar perfil GOST: {}", e)),
@@ -1070,8 +1087,9 @@ pub fn setup_gost_environment(
     write_profile_config(root, &cfg)
         .map_err(|e| format!("Falha ao gravar .gost/profile.toml: {}", e))?;
 
-    // 3. Montar / sincronizar GOST.md e rules.toml
-    let _ = assemble_gost_specs(root);
+    // 3. Montar / sincronizar GOST.md e rules.toml (propaga erro se a cascata falhar)
+    assemble_gost_specs(root)
+        .map_err(|e| format!("Falha ao montar especificações GOST em .gost/: {}", e))?;
 
     // 4. Garantir .gost/metadata.json
     let metadata_file = gost_dir.join("metadata.json");
