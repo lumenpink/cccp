@@ -160,13 +160,13 @@ pub enum Commands {
     Package(PackageCommand),
 
     // === Gestão de Repositórios & Catálogo ===
-    /// Gerenciar repositórios locais e catálogo do workspace (delegado para 'gossnab catalog')
+    /// [DEPRECATED até v4.0.0 exceto 'repo assemble'] Gerenciar catálogo no 'gossnab catalog'
     Repo(RepoArgs),
 
-    /// Sincronizar tickets remotos, AGENTS.md e catálogo
+    /// Synchronizar tickets remotos, AGENTS.md e catálogo
     Sync(SyncArgs),
 
-    /// Consultar e gerenciar tickets (delegado para 'gossnab ticket')
+    /// [DEPRECATED até v4.0.0: use 'gossnab ticket'] Consultar e gerenciar tickets na forja remota
     Ticket(TicketArgs),
 
     /// Gerenciar branches persistentes de épicos de integração
@@ -216,11 +216,11 @@ pub enum Commands {
     /// Registro cultural Gosplan e camaradas soviéticos
     Soviet(SovietArgs),
 
-    /// Interagir diretamente com forjas remotas (delegado para 'gossnab')
+    /// [DEPRECATED até v4.0.0: use 'gossnab forge'] Interagir diretamente com forjas remotas
     Forge(ForgeArgs),
 
     // === Atalhos Ocultos ===
-    /// Triagem inteligente de tickets (atalho raiz para 'cccp ticket divan')
+    /// [DEPRECATED até v4.0.0: use 'gossnab divan'] Triagem inteligente de tickets
     #[command(hide = true, alias = "diva")]
     Divan(DivanArgs),
 }

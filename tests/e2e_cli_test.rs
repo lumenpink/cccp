@@ -172,26 +172,27 @@ fn test_e2e_init_scaffolding() {
         .current_dir(dir.path())
         .output()
         .expect("failed to run cccp init");
-    assert!(output.status.success());
+    assert!(
+        !output.status.success(),
+        "deprecated cccp repo init must fail fast redirecting to gossnab new"
+    );
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("gossnab new gost-service"),
+        "stderr must instruct equivalent gossnab new command, got:\n{}",
+        stderr
+    );
+    assert!(
+        stderr.contains("v4.0.0"),
+        "stderr must mention permanent removal in v4.0.0, got:\n{}",
+        stderr
+    );
 
     let target_dir = dir.path().join("gost-service");
     assert!(
-        target_dir.is_dir(),
-        "created directory {} must exist",
-        target_dir.display()
-    );
-    assert!(
-        target_dir.join("README.md").is_file(),
-        "README.md must exist"
-    );
-    assert!(target_dir.join("LICENSE").is_file(), "LICENSE must exist");
-    assert!(
-        target_dir.join("GOSTVER").is_file(),
-        "GOSTVER declaration must exist"
-    );
-    assert!(
-        target_dir.join("VERSION").is_file(),
-        "VERSION metadata must exist"
+        !target_dir.exists(),
+        "deprecated cccp repo init must not create any files on disk"
     );
 }
 

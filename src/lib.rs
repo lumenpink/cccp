@@ -28,6 +28,7 @@ pub mod hygiene;
 pub mod i18n;
 pub mod lint;
 pub mod lua_rules;
+pub mod migration;
 pub mod newrepo;
 pub mod package;
 pub mod profile;

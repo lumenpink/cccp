@@ -81,8 +81,8 @@ fn test_ticket_divan_without_repo_outside_git_repo_shows_clear_error() {
         stderr
     );
     assert!(
-        stderr.contains("No target repository specified"),
-        "Expected clear validation error when no repo specified outside git repo, got:\n{}",
+        stderr.contains("gossnab divan"),
+        "Expected redirect notice to 'gossnab divan', got:\n{}",
         stderr
     );
     assert!(!output.status.success());
@@ -110,8 +110,8 @@ fn test_mutation_ticket_divan_nonexistent_repo_error_message() {
     assert!(!output.status.success());
     assert!(!stderr.contains("Git repository not found"));
     assert!(
-        stderr.contains("not found in catalog or workspaces"),
-        "Expected error message indicating repo not found in catalog, got:\n{}",
+        stderr.contains("gossnab divan"),
+        "Expected redirect notice to 'gossnab divan', got:\n{}",
         stderr
     );
 }
