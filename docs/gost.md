@@ -7,49 +7,53 @@ O CCCP atua como a ferramenta canônica de sincronização, auditoria e migraç�
 
 ---
 
-## 1. Arquivo `GOSTVER`
+## 1. Anatomia GOST v3 (`.gost/profile.toml` como SSOT)
 
-Repositórios compatíveis com o GOST declaram sua versão, perfil e linguagens no arquivo `GOSTVER` localizado na raiz do projeto:
+Repositórios compatíveis com o **GOST v3** declaram seu perfil normativo, versão e linguagens em `.gost/profile.toml` (Fonte Única da Verdade declarativa), substituindo o antigo `GOSTVER` na raiz e o diretório legado `.rules/`:
 
-```sh
-# GOSTVER — Declaração de Conformidade com o Padrão GOST
-GOST_VERSION="1.0.0-draft"
-GOST_PROFILE_URL="profiles/lumen.md"
-GOST_LANGUAGES="shell,javascript"
+```toml
+# .gost/profile.toml — Configuração Declarativa de Perfil GOST
+url = "https://lilya.2lp.in"
+version = "2.2.0"
+languages = ["rust"]
+locales = ["pt-br", "en"]
 ```
 
-### Variáveis Declaradas:
-- **`GOST_VERSION`**: Versão da norma GOST adotada pelo projeto (SemVer).
-- **`GOST_PROFILE_URL`**: Caminho relativo ou URL remota para o perfil de adoção concreta da organização/ecossistema.
-- **`GOST_LANGUAGES`**: Lista separada por vírgula de linguagens cujas especificações modulares devem ser mantidas no repositório.
+### Campos Declarados:
+- **`url`**: URL base do perfil operacional ou tático (ou alias como `lilya` / `kollontai` resolvido pelo `cccp`).
+- **`version`**: Versão semântica fixada do perfil normativo (ou `"latest"` para resolução via `versions.json`).
+- **`languages`**: Lista de stacks/linguagens ativas cujas especificações táticas serão compiladas dentro de `.gost/GOST.md`.
+- **`locales`** *(opcional)*: Idiomas de documentação/interface declarados para validação de paridade e RTL.
+
+### Arquivos Compilados e Auxiliares em `.gost/`:
+- **`.gost/GOST.md`**: Especificação normativa completa compilada em cascata a partir de `.gost/profile.toml` + `CUSTOM.md` + especificações das linguagens declaradas.
+- **`.gost/rules.toml`**: Catálogo declarativo de regras Lua compiladas em cascata (incluindo `custom-rules.toml` local).
+- **`.gost/metadata.json`**: Metadados estruturais do projeto (`schema_version = "1.0.0"`, `slug`, `title`, `site_type`, `tags`).
+- **`.gost/delivery.toml`**: Manifesto declarativo de entrega contínua (`[services]`, `[binaries]`, `[sites]`).
 
 ---
 
 ## 2. Comandos
 
-### `cccp gost sync`
-Sincroniza os documentos da norma para o diretório local `.gost/`:
-- Baixa `SPEC.md` da versão declarada para `.gost/GOST.md`.
-- Baixa o perfil especificado para `.gost/PROFILE.md`.
-- Baixa o catálogo de regras técnicas para `.gost/rules.json`.
-- Baixa **exclusivamente** as especificações das linguagens listadas em `GOST_LANGUAGES` para `.gost/languages/<linguagem>.md` (evitando poluição e consumo desnecessário de contexto de IA).
+### `cccp gost setup` (ou `cccp profile setup`)
+Inicializa ou migra um repositório para a anatomia GOST v3:
+- Grava `.gost/profile.toml` com perfil, versão e linguagens detectadas/informadas.
+- Monta `.gost/GOST.md` e `.gost/rules.toml` via cascata.
+- Cria `.gost/metadata.json` (`schema_version = "1.0.0"`) e `.gost/delivery.toml` se ausentes.
+- Purga artefatos legados (`GOSTVER` na raiz e diretório `.rules/`).
 
 ```bash
-cccp gost sync
+cccp gost setup --profile lilya
 ```
 
-### `cccp check` (ou `cccp gost check`)
-Audita as regras do repositório contra as normas técnicas do GOST utilizando a engine isolada **Lunokhod** (`lk`), filtrando automaticamente regras de escopo `project`:
+### `cccp profile get / set / assemble`
+Gerencia o perfil ativo em `.gost/profile.toml` e compila os artefatos derivados em `.gost/`:
+- `cccp profile get`: Exibe a URL e versão configuradas em `.gost/profile.toml`.
+- `cccp profile set <perfil>`: Atualiza `url` em `.gost/profile.toml` e remonta `.gost/GOST.md` e `.gost/rules.toml`.
+- `cccp profile assemble` (ou `cccp gost assemble`): Compila `.gost/GOST.md` e `.gost/rules.toml` a partir de `.gost/profile.toml` sem recriar `.rules/` ou `GOSTVER`.
 
-- **`GOST-16-GOSTVER`**: Presença e validade do `GOSTVER`.
-- **`GOST-01-LICENSE`**: Presença do arquivo `LICENSE` válido e não-vazio.
-- **`GOST-02-ANATOMY-ROOT`**: Presença dos arquivos essenciais (`README.md`, `VERSION`, `CHANGELOG.md`, `.gitignore`, `.editorconfig`).
-- **`GOST-03-VERSION-SEMVER`**: Formato SemVer 2.0.0 estrito no arquivo `VERSION`.
-- **`GOST-04-TICKETS-COMMITS`**: Rastreabilidade de tickets em commits recentes (`(ref #ID)` ou `(closes #ID)`).
-- **`GOST-05-BRANCH-PER-TICKET`**: Padrão de branches de desenvolvimento dedicadas (`<type>/<ticket>-<slug>`).
-- **`GOST-09-SITE-HEADERS`**: Cabeçalhos HTTP de segurança (`site/_headers`) se vitrine web estiver presente.
-- **`GOST-10-CI-SEPARATION`**: Workflows de automação com separação de etapas de teste.
-- **`GOST-17-LANGUAGE-SPECS`**: Especificações de linguagem sincronizadas em `.gost/languages/`.
+### `cccp check` (ou `cccp gost check`)
+Audita as regras do repositório contra o catálogo compilado em `.gost/rules.toml` utilizando a engine isolada **Lunokhod** (`lk`), filtrando automaticamente regras pelo escopo ativo (`project`, `post-build`, `commit-msg`, etc.):
 
 ```bash
 # Auditoria padrão:
@@ -62,14 +66,14 @@ cccp check --strict
 cccp check -C /caminho/do/projeto
 ```
 
-### `cccp gost upgrade <versão>`
-Executa o fluxo de migração de versão da norma:
-1. Localiza e exibe o guia de migração (`upgrades/from-X-to-Y.md`).
-2. Atualiza a variável `GOST_VERSION` no arquivo `GOSTVER`.
-3. Executa automaticamente o `cccp gost sync` para renovar a especificação e as regras em `.gost/`.
+### `cccp profile upgrade` (ou `cccp upgrade <versão>`)
+Executa o fluxo linear de migração de versão do perfil:
+1. Resolve a cadeia linear `replaces` / `valid_since` via `UPGRADE.md`.
+2. Atualiza `version` em `.gost/profile.toml`.
+3. Executa automaticamente a remontagem de `.gost/rules.toml` e `.gost/GOST.md`.
 
 ```bash
-cccp gost upgrade 1.1.0
+cccp upgrade 2.2.0
 ```
 
 ---
