@@ -784,11 +784,14 @@ fn main() -> ExitCode {
                 }
             }
 
-            // 2. Sync cascading rules profile and specs (.rules/RULES.md)
+            // 2. Sync cascading rules profile and specs (.gost/rules.toml / .gost/GOST.md)
             if let Some(root) = repo_root {
-                if root.join(".rules/profile.toml").is_file() || root.join("GOSTVER").is_file() {
+                if root.join(".gost/profile.toml").is_file()
+                    || root.join(".rules/profile.toml").is_file()
+                    || root.join("GOSTVER").is_file()
+                {
                     println!(
-                        "{} Assembling cascading rules specification (.rules/RULES.md)...",
+                        "{} Assembling cascading rules specification (.gost/rules.toml)...",
                         theme.cyan("★")
                     );
                     if let Err(e) = cccp::profile::assemble_rules_specs(root) {

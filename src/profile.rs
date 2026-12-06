@@ -7,10 +7,17 @@ use std::fs;
 use std::io::{self, Error, ErrorKind};
 use std::path::Path;
 
+pub const DEFAULT_PROFILE_BASE_URL: &str = "https://lilya.2lp.in";
+pub const DEFAULT_PROFILE_VERSION: &str = "2.2.0";
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, Default)]
 pub struct ProfileConfig {
     pub url: String,
     pub version: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub languages: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub locales: Vec<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
@@ -62,15 +69,24 @@ pub fn fetch_latest_version_from_catalog(base_url: &str) -> Option<String> {
 }
 
 pub fn read_profile_config(root: &Path) -> io::Result<ProfileConfig> {
-    let profile_toml = root.join(".rules/profile.toml");
-    if profile_toml.is_file() {
-        let content = fs::read_to_string(&profile_toml)?;
+    let gost_profile_toml = root.join(".gost/profile.toml");
+    if gost_profile_toml.is_file() {
+        let content = fs::read_to_string(&gost_profile_toml)?;
         if let Ok(cfg) = toml::from_str::<ProfileConfig>(&content) {
             return Ok(cfg);
         }
     }
 
-    // Fallback: check GOSTVER sem invocar recursivamente o audit
+    // Fallback transiente de leitura: .rules/profile.toml legado
+    let legacy_profile_toml = root.join(".rules/profile.toml");
+    if legacy_profile_toml.is_file() {
+        let content = fs::read_to_string(&legacy_profile_toml)?;
+        if let Ok(cfg) = toml::from_str::<ProfileConfig>(&content) {
+            return Ok(cfg);
+        }
+    }
+
+    // Fallback transiente de leitura: GOSTVER legado sem invocar recursivamente o audit
     if let Ok(url) = get_active_profile(root) {
         if url.trim().is_empty() || url.eq_ignore_ascii_case("none") {
             return Err(Error::new(
@@ -78,7 +94,8 @@ pub fn read_profile_config(root: &Path) -> io::Result<ProfileConfig> {
                 "Perfil não configurado no GOSTVER",
             ));
         }
-        let mut ver = "2.1.0".to_string();
+        let mut ver = DEFAULT_PROFILE_VERSION.to_string();
+        let mut languages = Vec::new();
         let gostver_path = root.join("GOSTVER");
         if let Ok(content) = fs::read_to_string(&gostver_path) {
             for line in content.lines() {
@@ -87,29 +104,41 @@ pub fn read_profile_config(root: &Path) -> io::Result<ProfileConfig> {
                     let unquoted = rest.trim().trim_matches('"').trim_matches('\'');
                     if !unquoted.is_empty() {
                         ver = unquoted.to_string();
-                        break;
+                    }
+                } else if let Some(rest) = trimmed.strip_prefix("GOST_LANGUAGES=") {
+                    let unquoted = rest.trim().trim_matches('"').trim_matches('\'');
+                    for item in unquoted.split(',') {
+                        let lang = item.trim();
+                        if !lang.is_empty() && !lang.eq_ignore_ascii_case("none") {
+                            languages.push(lang.to_string());
+                        }
                     }
                 }
             }
         }
-        return Ok(ProfileConfig { url, version: ver });
+        return Ok(ProfileConfig {
+            url,
+            version: ver,
+            languages,
+            locales: Vec::new(),
+        });
     }
 
     Err(Error::new(
         ErrorKind::NotFound,
         format!(
-            "Nenhum perfil configurado em .rules/profile.toml ou GOSTVER em {}",
+            "Nenhum perfil configurado em .gost/profile.toml, .rules/profile.toml ou GOSTVER em {}",
             root.display()
         ),
     ))
 }
 
 pub fn write_profile_config(root: &Path, cfg: &ProfileConfig) -> io::Result<()> {
-    let rules_dir = root.join(".rules");
-    fs::create_dir_all(&rules_dir)?;
+    let gost_dir = root.join(".gost");
+    fs::create_dir_all(&gost_dir)?;
     let serialized =
         toml::to_string_pretty(cfg).map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
-    fs::write(rules_dir.join("profile.toml"), serialized)?;
+    fs::write(gost_dir.join("profile.toml"), serialized)?;
     Ok(())
 }
 
@@ -191,13 +220,48 @@ pub fn extract_inherits_from_base_url(content: &str) -> Option<String> {
     None
 }
 
-/// Reads the currently configured GOST_PROFILE_URL from GOSTVER in the given directory
+/// Resolves a profile alias or raw URL into its canonical base URL (without `/profile.md`)
+pub fn normalize_profile_base_url(name_or_url: &str) -> String {
+    let resolved = resolve_profile_url(name_or_url);
+    resolved
+        .strip_suffix("/profile.md")
+        .unwrap_or(&resolved)
+        .trim_end_matches('/')
+        .to_string()
+}
+
+/// Reads the currently configured profile URL from `.gost/profile.toml` (with fallback to `.rules/profile.toml` or `GOSTVER`)
 pub fn get_active_profile(root: &Path) -> io::Result<String> {
+    let gost_profile_toml = root.join(".gost/profile.toml");
+    if gost_profile_toml.is_file() {
+        let content = fs::read_to_string(&gost_profile_toml)?;
+        if let Ok(cfg) = toml::from_str::<ProfileConfig>(&content) {
+            let trimmed = cfg.url.trim();
+            if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("none") {
+                return Ok(trimmed.to_string());
+            }
+        }
+    }
+
+    let rules_profile_toml = root.join(".rules/profile.toml");
+    if rules_profile_toml.is_file() {
+        let content = fs::read_to_string(&rules_profile_toml)?;
+        if let Ok(cfg) = toml::from_str::<ProfileConfig>(&content) {
+            let trimmed = cfg.url.trim();
+            if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("none") {
+                return Ok(trimmed.to_string());
+            }
+        }
+    }
+
     let gostver_path = root.join("GOSTVER");
     if !gostver_path.exists() {
         return Err(Error::new(
             ErrorKind::NotFound,
-            format!("Arquivo GOSTVER não encontrado em {}", root.display()),
+            format!(
+                "Arquivo .gost/profile.toml ou GOSTVER não encontrado em {}",
+                root.display()
+            ),
         ));
     }
 
@@ -222,12 +286,13 @@ pub fn get_active_profile(root: &Path) -> io::Result<String> {
     ))
 }
 
-/// Sets or updates the active GOST profile URL in GOSTVER
+/// Sets or updates the active GOST profile URL in `.gost/profile.toml` (or updates existing legacy GOSTVER if present without `.gost/profile.toml`)
 pub fn set_active_profile(root: &Path, name_or_url: &str) -> io::Result<String> {
-    let canonical_url = resolve_profile_url(name_or_url);
     let gostver_path = root.join("GOSTVER");
+    let gost_profile_path = root.join(".gost/profile.toml");
 
-    let new_content = if gostver_path.exists() {
+    if gostver_path.exists() && !gost_profile_path.exists() {
+        let canonical_url = resolve_profile_url(name_or_url);
         let content = fs::read_to_string(&gostver_path)?;
         let mut replaced = false;
         let mut lines = Vec::new();
@@ -245,17 +310,34 @@ pub fn set_active_profile(root: &Path, name_or_url: &str) -> io::Result<String> 
             lines.push(format!("GOST_PROFILE_URL=\"{}\"", canonical_url));
         }
 
-        lines.join("\n") + "\n"
-    } else {
-        format!(
-            "# GOSTVER — Declaração de Conformidade com o Padrão GOST\nGOST_VERSION=\"{}\"\nGOST_PROFILE_URL=\"{}\"\nGOST_LANGUAGES=\"shell\"\n",
-            crate::newrepo::DEFAULT_GOST_VERSION,
-            canonical_url
-        )
-    };
+        let new_content = lines.join("\n") + "\n";
+        fs::write(&gostver_path, new_content)?;
+        return Ok(canonical_url);
+    }
 
-    fs::write(&gostver_path, new_content)?;
-    Ok(canonical_url)
+    let base_url = normalize_profile_base_url(name_or_url);
+    let mut cfg = read_profile_config(root).unwrap_or_else(|_| {
+        let detected = crate::audit::autodetect_languages(root);
+        let languages = if detected == "none" {
+            Vec::new()
+        } else {
+            vec![detected]
+        };
+        ProfileConfig {
+            url: base_url.clone(),
+            version: fetch_latest_version_from_catalog(&base_url)
+                .unwrap_or_else(|| DEFAULT_PROFILE_VERSION.to_string()),
+            languages,
+            locales: Vec::new(),
+        }
+    });
+    cfg.url = base_url.clone();
+    if cfg.version.is_empty() {
+        cfg.version = fetch_latest_version_from_catalog(&base_url)
+            .unwrap_or_else(|| DEFAULT_PROFILE_VERSION.to_string());
+    }
+    write_profile_config(root, &cfg)?;
+    Ok(base_url)
 }
 
 /// Updates GOST_VERSION in GOSTVER file only if the legacy file still exists.
@@ -551,20 +633,7 @@ pub fn fetch_language_spec_content(
     None
 }
 
-/// Assembles all cascading profile layers and CUSTOM.md into `.rules/RULES.md` and `.rules/RULES.toml`.
-pub fn assemble_rules_specs(root: &Path) -> io::Result<String> {
-    let mut cfg = read_profile_config(root).unwrap_or_else(|_| ProfileConfig {
-        url: "https://lilya.2lp.in".to_string(),
-        version: "2.1.0".to_string(),
-    });
-
-    if cfg.version.is_empty() || cfg.version == "latest" {
-        if let Some(latest) = fetch_latest_version_from_catalog(&cfg.url) {
-            cfg.version = latest;
-            let _ = write_profile_config(root, &cfg);
-        }
-    }
-
+fn build_profile_start_url(cfg: &ProfileConfig) -> (String, String) {
     let is_local_file = Path::new(&cfg.url).is_file();
     let (base_profile_url, is_legacy_profile_md) =
         if !is_local_file && (cfg.url.starts_with("http://") || cfg.url.starts_with("https://")) {
@@ -577,11 +646,34 @@ pub fn assemble_rules_specs(root: &Path) -> io::Result<String> {
             (cfg.url.trim_end_matches('/').to_string(), false)
         };
 
-    let mut start_url = if (cfg.url.ends_with(".md") && !is_legacy_profile_md) || is_local_file {
+    let start_url = if (cfg.url.ends_with(".md") && !is_legacy_profile_md) || is_local_file {
         cfg.url.clone()
     } else {
         format!("{}/{}/RULES.md", base_profile_url, cfg.version)
     };
+    (base_profile_url, start_url)
+}
+
+/// Assembles all cascading profile layers and CUSTOM.md into `.gost/rules.toml` (or legacy `.rules/`).
+pub fn assemble_rules_specs(root: &Path) -> io::Result<String> {
+    let mut cfg = read_profile_config(root).unwrap_or_else(|_| ProfileConfig {
+        url: DEFAULT_PROFILE_BASE_URL.to_string(),
+        version: DEFAULT_PROFILE_VERSION.to_string(),
+        languages: Vec::new(),
+        locales: Vec::new(),
+    });
+
+    if cfg.version.is_empty() || cfg.version == "latest" {
+        let base_for_catalog = normalize_profile_base_url(&cfg.url);
+        if let Some(latest) = fetch_latest_version_from_catalog(&base_for_catalog) {
+            cfg.version = latest;
+            let _ = write_profile_config(root, &cfg);
+        } else {
+            cfg.version = DEFAULT_PROFILE_VERSION.to_string();
+        }
+    }
+
+    let (base_profile_url, mut start_url) = build_profile_start_url(&cfg);
 
     let mut chain = resolve_cascading_chain(&start_url);
     if chain.is_empty() {
@@ -645,7 +737,8 @@ pub fn assemble_rules_specs(root: &Path) -> io::Result<String> {
     }
 
     let sanitized_output = sanitize_prohibited_terms(&output);
-    if root.join(".rules").is_dir() || root.join("GOSTVER").is_file() {
+    let has_gost_profile = root.join(".gost/profile.toml").is_file();
+    if !has_gost_profile && (root.join(".rules").is_dir() || root.join("GOSTVER").is_file()) {
         let rules_dir = root.join(".rules");
         let _ = fs::create_dir_all(&rules_dir);
         let target_rules_md = rules_dir.join("RULES.md");
@@ -705,11 +798,12 @@ pub fn assemble_rules_specs(root: &Path) -> io::Result<String> {
         root_val.insert("rules".to_string(), toml::Value::Table(combined_rules));
         if let Ok(serialized) = toml::to_string_pretty(&toml::Value::Table(root_val)) {
             let gost_dir = root.join(".gost");
-            if gost_dir.is_dir() || root.join("GOSTVER").is_file() {
+            if gost_dir.is_dir() || has_gost_profile || root.join("GOSTVER").is_file() {
                 let _ = fs::create_dir_all(&gost_dir);
                 let _ = fs::write(gost_dir.join("rules.toml"), &serialized);
             }
-            if root.join(".rules").is_dir() || root.join("GOSTVER").is_file() {
+            if !has_gost_profile && (root.join(".rules").is_dir() || root.join("GOSTVER").is_file())
+            {
                 let rules_dir = root.join(".rules");
                 let _ = fs::create_dir_all(&rules_dir);
                 let rules_out = rules_dir.join("RULES.toml");
@@ -723,30 +817,38 @@ pub fn assemble_rules_specs(root: &Path) -> io::Result<String> {
 }
 
 /// Assembles all cascading profile layers, languages, and CUSTOM.md into `.gost/GOST.md`,
-/// synchronizes GOST resources in `.gost/`, and updates GOSTVER to the canonical version.
+/// synchronizes GOST resources in `.gost/`, and cleans legacy `.rules/` in GOST v3 repositories.
 pub fn assemble_gost_specs(root: &Path) -> io::Result<String> {
     let mut output = assemble_rules_specs(root)?;
     let gost_dir = root.join(".gost");
-    if gost_dir.is_dir() || root.join("GOSTVER").is_file() {
+    if gost_dir.is_dir() || root.join(".gost/profile.toml").is_file() || root.join("GOSTVER").is_file()
+    {
         let _ = fs::create_dir_all(&gost_dir);
 
         let (_, prof, langs) = crate::audit::read_gostver(root);
         let resolved_profile = if prof == "None" || prof == "Nenhum" || prof.is_empty() {
-            crate::newrepo::DEFAULT_PROFILE_URL
+            DEFAULT_PROFILE_BASE_URL
         } else {
             &prof
         };
-        let resolved_langs = if langs == "None" || langs == "Nenhuma" || langs.is_empty() {
+
+        let cfg = read_profile_config(root).unwrap_or_else(|_| ProfileConfig {
+            url: resolved_profile.to_string(),
+            version: DEFAULT_PROFILE_VERSION.to_string(),
+            languages: Vec::new(),
+            locales: Vec::new(),
+        });
+
+        let resolved_langs = if !cfg.languages.is_empty() {
+            cfg.languages.join(",")
+        } else if langs == "None" || langs == "Nenhuma" || langs.is_empty() {
             crate::audit::autodetect_languages(root)
         } else {
             langs
         };
 
-        let cfg = read_profile_config(root).unwrap_or_else(|_| ProfileConfig {
-            url: resolved_profile.to_string(),
-            version: crate::newrepo::DEFAULT_GOST_VERSION.to_string(),
-        });
-        let chain = resolve_cascading_chain(&cfg.url);
+        let (_, start_url) = build_profile_start_url(&cfg);
+        let chain = resolve_cascading_chain(&start_url);
 
         // Concatena especificações de linguagens resolvidas na cascata
         for lang_item in resolved_langs.split(',') {
@@ -834,6 +936,13 @@ pub fn handle_profile_command(
         Some(crate::cli::ProfileCommand::Set(args)) => {
             match set_active_profile(root, &args.profile) {
                 Ok(resolved_url) => {
+                    let target_path = if root.join("GOSTVER").is_file()
+                        && !root.join(".gost/profile.toml").is_file()
+                    {
+                        root.join("GOSTVER")
+                    } else {
+                        root.join(".gost/profile.toml")
+                    };
                     println!(
                         "{} Perfil GOST atualizado com sucesso!",
                         theme.green("✓ [GOSPLAN]")
@@ -841,13 +950,13 @@ pub fn handle_profile_command(
                     println!("  Novo Perfil : {}", theme.green(&resolved_url));
                     println!(
                         "  Alvo        : {}",
-                        theme.dim(&root.join("GOSTVER").display().to_string())
+                        theme.dim(&target_path.display().to_string())
                     );
                     // Automaticamente monta o perfil após definir
                     let _ = assemble_gost_specs(root);
                     Ok(())
                 }
-                Err(e) => Err(format!("Falha ao atualizar GOSTVER: {}", e)),
+                Err(e) => Err(format!("Falha ao atualizar perfil GOST: {}", e)),
             }
         }
         Some(crate::cli::ProfileCommand::Assemble(ref assemble_args)) => {
@@ -908,7 +1017,7 @@ pub fn setup_gost_environment(
     }
     fs::create_dir_all(&gost_dir).map_err(|e| format!("Falha ao criar diretório .gost: {}", e))?;
 
-    // 1. Purgar GOSTVER legado da raiz se existir
+    // 1. Purgar GOSTVER e .rules/ legados se existirem
     let legacy_gostver = root.join("GOSTVER");
     if legacy_gostver.exists() {
         let _ = fs::remove_file(&legacy_gostver);
@@ -917,11 +1026,39 @@ pub fn setup_gost_environment(
             theme.green("✓")
         );
     }
-
-    // 2. Definir perfil se fornecido
-    if let Some(prof) = profile_override {
-        let _ = set_active_profile(root, prof);
+    let legacy_rules = root.join(".rules");
+    if legacy_rules.is_dir() {
+        let _ = fs::remove_dir_all(&legacy_rules);
     }
+
+    // 2. Definir .gost/profile.toml como SSOT declarativa
+    let target_url = normalize_profile_base_url(profile_override.unwrap_or(DEFAULT_PROFILE_BASE_URL));
+    let existing_cfg = read_profile_config(root).ok();
+    let target_ver = existing_cfg
+        .as_ref()
+        .map(|c| c.version.clone())
+        .filter(|v| !v.is_empty() && v != "latest")
+        .or_else(|| fetch_latest_version_from_catalog(&target_url))
+        .unwrap_or_else(|| DEFAULT_PROFILE_VERSION.to_string());
+    let detected = crate::audit::autodetect_languages(root);
+    let languages = existing_cfg
+        .map(|c| c.languages)
+        .filter(|l| !l.is_empty())
+        .unwrap_or_else(|| {
+            if detected == "none" {
+                Vec::new()
+            } else {
+                vec![detected]
+            }
+        });
+    let cfg = ProfileConfig {
+        url: target_url,
+        version: target_ver,
+        languages,
+        locales: Vec::new(),
+    };
+    write_profile_config(root, &cfg)
+        .map_err(|e| format!("Falha ao gravar .gost/profile.toml: {}", e))?;
 
     // 3. Montar / sincronizar GOST.md e rules.toml
     let _ = assemble_gost_specs(root);
@@ -936,7 +1073,7 @@ pub fn setup_gost_environment(
             "doc"
         };
         let initial_meta = serde_json::json!({
-            "schema_version": 1,
+            "schema_version": "1.0.0",
             "slug": repo_name,
             "title": repo_name,
             "site_type": site_type,
@@ -1034,7 +1171,7 @@ pub fn handle_profile_upgrade(
             theme.cyan(".gost/UPGRADE.md")
         );
         println!(
-            "{} Configuração .rules/profile.toml atualizada para a versão {}",
+            "{} Configuração .gost/profile.toml atualizada para a versão {}",
             theme.green("✓"),
             theme.cyan(&plan.target_version)
         );

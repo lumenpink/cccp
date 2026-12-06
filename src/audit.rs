@@ -122,28 +122,52 @@ fn extract_gost_frontmatter(content: &str) -> (Option<String>, Option<String>, O
     (version, standard, languages)
 }
 
-/// Parse GOST specification and metadata from `.gost/` (with fallback to legacy GOSTVER)
+/// Parse GOST specification and metadata from `.gost/profile.toml` (with fallback to `.gost/GOST.md`, legacy `GOSTVER` and `.rules/profile.toml`)
 pub fn read_gostver(root: &Path) -> (String, String, String) {
     let mut ver = String::new();
     let mut prof = String::new();
     let mut langs = String::new();
 
-    // 1. Prioridade GOST v3: extrair do frontmatter de .gost/GOST.md
-    let gost_md = root.join(".gost/GOST.md");
-    if let Ok(content) = fs::read_to_string(&gost_md) {
-        let (extracted_ver, extracted_prof, extracted_langs) = extract_gost_frontmatter(&content);
-        if let Some(v) = extracted_ver {
-            ver = v;
-        }
-        if let Some(p) = extracted_prof {
-            prof = p;
-        }
-        if let Some(l) = extracted_langs {
-            langs = l;
+    // 1. Prioridade GOST v3 (SSOT): .gost/profile.toml
+    let gost_profile_toml = root.join(".gost/profile.toml");
+    if gost_profile_toml.is_file() {
+        if let Ok(content) = fs::read_to_string(&gost_profile_toml) {
+            if let Ok(cfg) = toml::from_str::<crate::profile::ProfileConfig>(&content) {
+                if !cfg.version.trim().is_empty() {
+                    ver = cfg.version.trim().to_string();
+                }
+                if !cfg.url.trim().is_empty() {
+                    prof = cfg.url.trim().to_string();
+                }
+                if !cfg.languages.is_empty() {
+                    langs = cfg.languages.join(",");
+                }
+            }
         }
     }
 
-    // 2. Fallback transiente: checar arquivo legado GOSTVER na raiz
+    // 2. Fallback compilado GOST v3: extrair do frontmatter de .gost/GOST.md
+    let gost_md = root.join(".gost/GOST.md");
+    if let Ok(content) = fs::read_to_string(&gost_md) {
+        let (extracted_ver, extracted_prof, extracted_langs) = extract_gost_frontmatter(&content);
+        if ver.is_empty() {
+            if let Some(v) = extracted_ver {
+                ver = v;
+            }
+        }
+        if prof.is_empty() {
+            if let Some(p) = extracted_prof {
+                prof = p;
+            }
+        }
+        if langs.is_empty() {
+            if let Some(l) = extracted_langs {
+                langs = l;
+            }
+        }
+    }
+
+    // 3. Fallback transiente: checar arquivo legado GOSTVER na raiz
     let gostver_file = root.join("GOSTVER");
     if gostver_file.is_file() {
         if let Ok(content) = fs::read_to_string(&gostver_file) {
@@ -167,7 +191,7 @@ pub fn read_gostver(root: &Path) -> (String, String, String) {
         }
     }
 
-    // 3. Fallback de perfil: checar .rules/profile.toml se presente
+    // 4. Fallback legado: checar .rules/profile.toml se presente
     if (ver.is_empty() || prof.is_empty()) && root.join(".rules/profile.toml").is_file() {
         if let Ok(profile_cfg) = crate::profile::read_profile_config(root) {
             if ver.is_empty() {
@@ -276,7 +300,8 @@ pub fn run_gost_audit_full(
 
     // If rules are absent but profile/gostver is present, attempt automatic assembly
     if !has_rules
-        && (root.join(".rules/profile.toml").is_file()
+        && (root.join(".gost/profile.toml").is_file()
+            || root.join(".rules/profile.toml").is_file()
             || root.join("GOSTVER").is_file()
             || root.join("profile.md").is_file())
     {
