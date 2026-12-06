@@ -1034,9 +1034,16 @@ pub fn setup_gost_environment(
     }
 
     // 2. Definir .gost/profile.toml como SSOT declarativa
-    let target_url =
-        normalize_profile_base_url(profile_override.unwrap_or(DEFAULT_PROFILE_BASE_URL));
     let existing_cfg = read_profile_config(root).ok();
+    let target_url = match profile_override {
+        Some(p) => normalize_profile_base_url(p),
+        None => existing_cfg
+            .as_ref()
+            .map(|c| c.url.trim().to_string())
+            .filter(|u| !u.is_empty())
+            .map(|u| normalize_profile_base_url(&u))
+            .unwrap_or_else(|| DEFAULT_PROFILE_BASE_URL.to_string()),
+    };
     let target_ver = existing_cfg
         .as_ref()
         .map(|c| c.version.clone())
