@@ -30,6 +30,12 @@ fn test_get_distribution_endpoints_banca() {
 
 #[test]
 fn test_config_channel_reading_from_cccprc() {
+    let _lock = ENV_LOCK.lock().unwrap();
+    let old_update = env::var("UPDATE_CHANNEL").ok();
+    let old_cccp = env::var("CCCP_UPDATE_CHANNEL").ok();
+    env::remove_var("UPDATE_CHANNEL");
+    env::remove_var("CCCP_UPDATE_CHANNEL");
+
     let tmp = tempdir().expect("Failed to create tempdir");
     let cccprc_path = tmp.path().join(".cccprc");
 
@@ -37,11 +43,24 @@ fn test_config_channel_reading_from_cccprc() {
     fs::write(&cccprc_path, "channel = nightly\n").expect("write .cccprc");
 
     let cfg = Config::load_hierarchical(Some(tmp.path()));
+
+    if let Some(v) = old_update {
+        env::set_var("UPDATE_CHANNEL", v);
+    }
+    if let Some(v) = old_cccp {
+        env::set_var("CCCP_UPDATE_CHANNEL", v);
+    }
     assert_eq!(cfg.channel, "nightly");
 }
 
 #[test]
 fn test_config_channel_reading_from_cccprs_fallback() {
+    let _lock = ENV_LOCK.lock().unwrap();
+    let old_update = env::var("UPDATE_CHANNEL").ok();
+    let old_cccp = env::var("CCCP_UPDATE_CHANNEL").ok();
+    env::remove_var("UPDATE_CHANNEL");
+    env::remove_var("CCCP_UPDATE_CHANNEL");
+
     let tmp = tempdir().expect("Failed to create tempdir");
     let cccprs_path = tmp.path().join(".cccprs");
 
@@ -49,6 +68,13 @@ fn test_config_channel_reading_from_cccprs_fallback() {
     fs::write(&cccprs_path, "channel = stable\n").expect("write .cccprs");
 
     let cfg = Config::load_hierarchical(Some(tmp.path()));
+
+    if let Some(v) = old_update {
+        env::set_var("UPDATE_CHANNEL", v);
+    }
+    if let Some(v) = old_cccp {
+        env::set_var("CCCP_UPDATE_CHANNEL", v);
+    }
     assert_eq!(cfg.channel, "stable");
 }
 

@@ -48,12 +48,57 @@ fn test_git_repo_open_and_read_performance() {
         elapsed
     );
 
-    // Invariants
+    // Invariants (checkouts de tag em CI rodam em detached HEAD, onde branch pode ser None)
     assert!(!repo.head_id.is_empty());
     assert_eq!(repo.head_short_id.len(), 7);
     assert_eq!(repo.head_date.len(), 8); // YYYYMMDD
     assert!(repo.root_dir.exists());
-    assert!(repo.branch.is_some());
+    if let Ok(out) = Command::new("git")
+        .args(["symbolic-ref", "--quiet", "HEAD"])
+        .output()
+    {
+        if out.status.success() {
+            assert!(repo.branch.is_some());
+        } else {
+            assert!(repo.branch.is_none());
+        }
+    }
+}
+
+#[test]
+fn test_git_repo_open_supports_detached_head() {
+    let repo_dir = setup_temp_repo();
+    let p = repo_dir.path();
+
+    fs::write(p.join("README.md"), "init\n").unwrap();
+    Command::new("git")
+        .args(["add", "README.md"])
+        .current_dir(p)
+        .status()
+        .unwrap();
+    Command::new("git")
+        .args(["commit", "-m", "chore: initial"])
+        .current_dir(p)
+        .status()
+        .unwrap();
+    Command::new("git")
+        .args(["tag", "-a", "v0.1.0", "-m", "v0.1.0"])
+        .current_dir(p)
+        .status()
+        .unwrap();
+    Command::new("git")
+        .args(["checkout", "--detach", "v0.1.0"])
+        .current_dir(p)
+        .status()
+        .unwrap();
+
+    let repo = GitRepo::open(Some(p)).expect("GitRepo::open deve funcionar em detached HEAD");
+    assert!(!repo.head_id.is_empty());
+    assert_eq!(repo.branch, None);
+    assert_eq!(
+        repo.latest_tag.as_ref().map(|t| t.name.as_str()),
+        Some("v0.1.0")
+    );
 }
 
 #[test]
