@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Bug Fixes
+- **test:** suportar detached HEAD em `git_test` e sincronizar `ENV_LOCK` em `updater_channel_test` (closes #204)
+
 ## [3.2.1] - 2026-12-06
 
 ### Bug Fixes
