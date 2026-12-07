@@ -1,5 +1,11 @@
 # Changelog
 
+## [3.2.2] - 2026-12-07
+
+### Bug Fixes
+- support detached HEAD and ENV_LOCK (closes #204 - ph9)
+- **test:** support detached HEAD and ENV_LOCK (ref #204 - ph5)
+
 ## [Unreleased]
 
 ### Bug Fixes
