@@ -9,6 +9,7 @@
 ## [Unreleased]
 
 ### Bug Fixes
+- **forge:** confiar na CA da plataforma (platform-verifier) e usar Authorization Bearer nas forjas (closes #205)
 - **test:** suportar detached HEAD em `git_test` e sincronizar `ENV_LOCK` em `updater_channel_test` (closes #204)
 
 ## [3.2.1] - 2026-12-06
