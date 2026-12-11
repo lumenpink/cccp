@@ -41,3 +41,14 @@ To prevent exceeding public API rate limits (such as GitHub's 60 requests/hour u
 - **Default Ceiling**: 55 requests per hour.
 - **Behavior**: When the ceiling is reached, CCCP exits cleanly with code `0` and displays a Gosplan state quota notice without interrupting Git push workflows or AI agent loops.
 
+
+---
+
+## 4. TLS Trust: Platform Certificate Store
+
+HTTPS calls to forges verify certificates against the **platform
+certificate store** (`RootCerts::PlatformVerifier`), not only the bundled
+webpki roots. Environments whose egress goes through a TLS-intercepting
+proxy with a locally installed CA (present in the system store /
+`SSL_CERT_FILE`) therefore work the same way `curl` and `git` do, while
+verification remains strict — no insecure fallback is ever enabled.
