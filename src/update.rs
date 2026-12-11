@@ -314,6 +314,7 @@ pub fn cmd_check_update(channel_override: Option<&str>) -> Result<(), Box<dyn st
 
     let ureq_cfg = ureq::config::Config::builder()
         .timeout_global(Some(Duration::from_secs(3)))
+        .tls_config(crate::forges::forge_tls_config())
         .build();
     let agent = ureq::Agent::new_with_config(ureq_cfg);
 
@@ -484,6 +485,7 @@ pub fn cmd_update(args: &UpdateArgs) -> Result<(), Box<dyn std::error::Error>> {
 
     let ureq_cfg = ureq::config::Config::builder()
         .timeout_global(Some(Duration::from_secs(60)))
+        .tls_config(crate::forges::forge_tls_config())
         .build();
     let agent = ureq::Agent::new_with_config(ureq_cfg);
 

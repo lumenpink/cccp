@@ -446,6 +446,17 @@ pub fn resolve_token(provider: ForgeType) -> Option<String> {
     resolve_token_for_host(provider.default_host(), provider, None)
 }
 
+/// TLS configuration for outbound HTTPS: verify against the platform
+/// certificate store (system store / `SSL_CERT_FILE`), not only the
+/// bundled webpki roots, so environments behind a TLS-intercepting
+/// egress proxy with a locally installed CA work like `curl`/`git`.
+/// Verification stays strict; there is no insecure fallback.
+pub(crate) fn forge_tls_config() -> ureq::tls::TlsConfig {
+    ureq::tls::TlsConfig::builder()
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .build()
+}
+
 pub struct ForgeClient {
     agent: ureq::Agent,
 }
@@ -469,6 +480,7 @@ impl ForgeClient {
     pub fn new() -> Self {
         let config = ureq::config::Config::builder()
             .timeout_global(Some(std::time::Duration::from_secs(10)))
+            .tls_config(forge_tls_config())
             .build();
         let agent = ureq::Agent::new_with_config(config);
         Self { agent }
@@ -501,7 +513,7 @@ impl ForgeClient {
         if let Some(token) = resolve_token_for_host(&info.host, info.provider, None) {
             match info.provider {
                 ForgeType::Codeberg | ForgeType::Tildegit | ForgeType::Forgejo => {
-                    req = req.header("Authorization", &format!("token {}", token));
+                    req = req.header("Authorization", &format!("Bearer {}", token));
                 }
                 ForgeType::GitHub => {
                     req = req.header("Authorization", &format!("Bearer {}", token));
@@ -602,7 +614,7 @@ impl ForgeClient {
         if let Some(token) = resolve_token_for_host(&info.host, info.provider, None) {
             match info.provider {
                 ForgeType::Codeberg | ForgeType::Tildegit | ForgeType::Forgejo => {
-                    req = req.header("Authorization", &format!("token {}", token));
+                    req = req.header("Authorization", &format!("Bearer {}", token));
                 }
                 ForgeType::GitHub => {
                     req = req.header("Authorization", &format!("Bearer {}", token));
@@ -682,7 +694,7 @@ impl ForgeClient {
         if let Some(token) = resolve_token_for_host(&info.host, info.provider, None) {
             match info.provider {
                 ForgeType::Codeberg | ForgeType::Tildegit | ForgeType::Forgejo => {
-                    req = req.header("Authorization", &format!("token {}", token));
+                    req = req.header("Authorization", &format!("Bearer {}", token));
                 }
                 ForgeType::GitHub => {
                     req = req.header("Authorization", &format!("Bearer {}", token));
@@ -733,7 +745,7 @@ impl ForgeClient {
             .get(&api_url)
             .header("User-Agent", "cccp/3.0.0")
             .header("Accept", "application/json")
-            .header("Authorization", &format!("token {}", t))
+            .header("Authorization", &format!("Bearer {}", t))
             .call()
             .map_err(|e| format!("HTTP request to {} failed: {}", api_url, e))?;
 
@@ -773,7 +785,7 @@ impl ForgeClient {
             .header("Accept", "application/json");
 
         if let Some(t) = tok {
-            req = req.header("Authorization", &format!("token {}", t));
+            req = req.header("Authorization", &format!("Bearer {}", t));
         }
 
         let resp = req
@@ -851,7 +863,7 @@ impl ForgeClient {
         if let Some(token) = resolve_token_for_host(&info.host, info.provider, None) {
             match info.provider {
                 ForgeType::Codeberg | ForgeType::Tildegit | ForgeType::Forgejo => {
-                    req = req.header("Authorization", &format!("token {}", token));
+                    req = req.header("Authorization", &format!("Bearer {}", token));
                 }
                 ForgeType::GitHub => {
                     req = req.header("Authorization", &format!("Bearer {}", token));
@@ -921,7 +933,7 @@ impl ForgeClient {
         if let Some(token) = resolve_token_for_host(&info.host, info.provider, None) {
             match info.provider {
                 ForgeType::Codeberg | ForgeType::Tildegit | ForgeType::Forgejo => {
-                    req = req.header("Authorization", &format!("token {}", token));
+                    req = req.header("Authorization", &format!("Bearer {}", token));
                 }
                 ForgeType::GitHub => {
                     req = req.header("Authorization", &format!("Bearer {}", token));
@@ -1017,7 +1029,7 @@ impl ForgeClient {
         if let Some(token) = resolve_token_for_host(&info.host, info.provider, None) {
             match info.provider {
                 ForgeType::Codeberg | ForgeType::Tildegit | ForgeType::Forgejo => {
-                    req = req.header("Authorization", &format!("token {}", token));
+                    req = req.header("Authorization", &format!("Bearer {}", token));
                 }
                 ForgeType::GitHub => {
                     req = req.header("Authorization", &format!("Bearer {}", token));
@@ -1077,7 +1089,7 @@ impl ForgeClient {
                     "title": title,
                     "body": body,
                 });
-                (url, p, ("Authorization", format!("token {}", token)))
+                (url, p, ("Authorization", format!("Bearer {}", token)))
             }
             ForgeType::GitHub => {
                 let url = format!(
@@ -1168,7 +1180,7 @@ impl ForgeClient {
                         info.host, info.owner, info.repo, issue_id
                     );
                     let p = serde_json::json!({ "body": msg });
-                    (url, p, ("Authorization", format!("token {}", token)))
+                    (url, p, ("Authorization", format!("Bearer {}", token)))
                 }
                 ForgeType::GitHub => {
                     let url = format!(
@@ -1210,7 +1222,7 @@ impl ForgeClient {
                 (
                     url,
                     p,
-                    ("Authorization", format!("token {}", token)),
+                    ("Authorization", format!("Bearer {}", token)),
                     "PATCH",
                 )
             }
@@ -1297,7 +1309,7 @@ impl ForgeClient {
         if let Some(token) = resolve_token_for_host(&info.host, info.provider, None) {
             match info.provider {
                 ForgeType::Codeberg | ForgeType::Tildegit | ForgeType::Forgejo => {
-                    req = req.header("Authorization", &format!("token {}", token));
+                    req = req.header("Authorization", &format!("Bearer {}", token));
                 }
                 ForgeType::GitHub => {
                     req = req.header("Authorization", &format!("Bearer {}", token));
@@ -1350,7 +1362,7 @@ impl ForgeClient {
                     info.host, info.owner, info.repo, issue_id
                 );
                 let p = serde_json::json!({ "body": body });
-                (url, p, ("Authorization", format!("token {}", token)))
+                (url, p, ("Authorization", format!("Bearer {}", token)))
             }
             ForgeType::GitHub => {
                 let url = format!(
@@ -2054,9 +2066,8 @@ mod tls_trust_tests {
 
     #[test]
     fn forge_client_trusts_platform_ca_store() {
-        assert_eq!(
-            forge_tls_config().root_certs(),
-            &RootCerts::PlatformVerifier,
+        assert!(
+            matches!(forge_tls_config().root_certs(), RootCerts::PlatformVerifier),
             "HTTPS to forges must trust the platform CA store (SSL_CERT_FILE/system), not only webpki roots"
         );
     }

@@ -186,6 +186,7 @@ impl AiClient {
 
         let ureq_cfg = ureq::config::Config::builder()
             .timeout_global(Some(Duration::from_secs(60)))
+            .tls_config(crate::forges::forge_tls_config())
             .build();
         let agent = ureq::Agent::new_with_config(ureq_cfg);
 
@@ -214,6 +215,7 @@ impl AiClient {
                 let ping_agent = ureq::Agent::new_with_config(
                     ureq::config::Config::builder()
                         .timeout_global(Some(Duration::from_secs(2)))
+                        .tls_config(crate::forges::forge_tls_config())
                         .build(),
                 );
                 match ping_agent.get(&ping_url).call() {
@@ -241,6 +243,7 @@ impl AiClient {
                 let ping_agent = ureq::Agent::new_with_config(
                     ureq::config::Config::builder()
                         .timeout_global(Some(Duration::from_secs(3)))
+                        .tls_config(crate::forges::forge_tls_config())
                         .build(),
                 );
                 let mut req = ping_agent.get(&ping_url);

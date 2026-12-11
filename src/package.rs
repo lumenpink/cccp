@@ -130,7 +130,7 @@ pub fn upload_package(
         &filename,
     );
 
-    let auth_header = format!("token {}", config.token);
+    let auth_header = format!("Bearer {}", config.token);
     let send_put = || {
         ureq::put(&url)
             .header("Authorization", &auth_header)

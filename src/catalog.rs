@@ -491,6 +491,7 @@ pub fn fetch_catalog_from_gossnab(gossnab_url: &str) -> Result<Vec<CatalogEntry>
 
     let ureq_cfg = ureq::config::Config::builder()
         .timeout_global(Some(std::time::Duration::from_secs(3)))
+        .tls_config(crate::forges::forge_tls_config())
         .build();
     let agent = ureq::Agent::new_with_config(ureq_cfg);
 
