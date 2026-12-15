@@ -1007,7 +1007,6 @@ pub fn handle_start(args: &StartArgs, dir: Option<&Path>, theme: &Theme) -> Exit
     }
 }
 
-/// Dispatches `cccp commit [summary]` in DD-TDD automated flow
 // ============================================================================
 // Fase 7 obrigatória (ticket #208 — GOST §5.3/§7.2 via gost#52)
 // ============================================================================
@@ -1083,6 +1082,7 @@ fn branch_diff_files(dir: Option<&Path>) -> Vec<String> {
     files
 }
 
+/// Dispatches `cccp commit [summary]` in DD-TDD automated flow
 pub fn handle_commit(cz: &CommitArgs, dir: Option<&Path>, theme: &Theme) -> Option<ExitCode> {
     let summary = cz.summary.as_ref().or(cz.message.as_ref())?;
     let branch = match get_current_branch(dir) {
