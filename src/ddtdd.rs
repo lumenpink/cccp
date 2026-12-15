@@ -536,24 +536,28 @@ fn get_branch_history_with_parents(dir: Option<&Path>, base: &str) -> Vec<Histor
     commits
 }
 
-/// Runs a single named test with `cargo test` in `root`; returns true when it
-/// passes. A filter that matches nothing exits 0 without running the test —
-/// the caller treats that as "not proven", never as red.
+/// Decides whether a `cargo test` run proves the filtered test passed: the
+/// process must have succeeded AND at least one suite must report `ok` with
+/// a non-zero pass count. A filter that matches nothing exits 0 with only
+/// "0 passed" lines — that is "not proven", never a pass.
+pub fn test_run_proves_pass(output: &str, success: bool) -> bool {
+    if !success {
+        return false;
+    }
+    output
+        .lines()
+        .any(|l| l.contains("test result: ok") && !l.contains("0 passed"))
+}
+
+/// Runs a single named test with `cargo test` in `root`; returns true only
+/// when the run proves the test passed (see `test_run_proves_pass`).
 fn run_single_test(root: &Path, name: &str) -> bool {
     let output = Command::new("cargo")
         .args(["test", "--", name])
         .current_dir(root)
         .output();
     match output {
-        Ok(o) => {
-            if !o.status.success() {
-                return false;
-            }
-            let text = String::from_utf8_lossy(&o.stdout);
-            // Exige que pelo menos uma suíte tenha executado testes de fato.
-            text.lines()
-                .any(|l| l.contains("test result: ok") && !l.contains("0 passed"))
-        }
+        Ok(o) => test_run_proves_pass(&String::from_utf8_lossy(&o.stdout), o.status.success()),
         Err(_) => false,
     }
 }
