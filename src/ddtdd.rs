@@ -263,6 +263,471 @@ pub fn validate_resolution_report(body: &str) -> Result<(), String> {
 }
 
 // ----------------------------------------------------------------------------
+// Phase 4 Red Proof (cccp#207, docs/spec-207-prova-de-vermelho-fase-4.md)
+// ----------------------------------------------------------------------------
+
+/// Verifiable record of a Phase 4 red proof, serialized as a commit trailer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RedProofRecord {
+    /// Short SHA of HEAD before the change (the parent of the ph4 commit).
+    pub pre_sha: String,
+    /// Total number of new/changed tests executed against the previous tree.
+    pub total: usize,
+    /// Names of the tests that failed on the previous tree (the red ones).
+    pub failed: Vec<String>,
+}
+
+/// One commit of a branch history, newest first, for structural verification.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HistoryCommit {
+    pub sha: String,
+    pub parent: String,
+    pub message: String,
+}
+
+fn push_unique_name(names: &mut Vec<String>, name: String) {
+    if !name.is_empty() && !names.contains(&name) {
+        names.push(name);
+    }
+}
+
+fn extract_fn_name(code: &str) -> Option<String> {
+    let idx = code.find("fn ")?;
+    let rest = &code[idx + 3..];
+    let name: String = rest
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    if name.is_empty() {
+        None
+    } else {
+        Some(name)
+    }
+}
+
+/// Extracts the names of new or changed tests from a `git diff` patch text.
+///
+/// Sources, in order of appearance:
+/// - added `#[test]` / `#[tokio::test]` attributes followed by `fn <name>`
+///   (any file — unit tests live inside `src/` too);
+/// - hunk headers (`@@ ... @@ fn <name>`) naming the function enclosing a
+///   change, but only inside test files (production files would otherwise
+///   leak production function names).
+pub fn extract_test_names_from_diff(diff: &str) -> Vec<String> {
+    let mut names: Vec<String> = Vec::new();
+    let mut current_file: Option<String> = None;
+    let mut pending_attr = false;
+
+    for line in diff.lines() {
+        if let Some(path) = line.strip_prefix("+++ b/") {
+            current_file = Some(path.trim().to_string());
+            pending_attr = false;
+            continue;
+        }
+        if line.starts_with("diff ") {
+            current_file = None;
+            pending_attr = false;
+            continue;
+        }
+        if line.starts_with("@@") {
+            let in_test_file = current_file
+                .as_deref()
+                .map(is_test_file_path)
+                .unwrap_or(false);
+            if in_test_file {
+                if let Some(pos) = line.rfind("@@") {
+                    if let Some(name) = extract_fn_name(&line[pos + 2..]) {
+                        push_unique_name(&mut names, name);
+                    }
+                }
+            }
+            pending_attr = false;
+            continue;
+        }
+        if line.starts_with("---") {
+            continue;
+        }
+        if let Some(added) = line.strip_prefix('+') {
+            let code = added.trim();
+            if code.starts_with("#[test]")
+                || code.starts_with("#[test(")
+                || code.starts_with("#[tokio::test]")
+            {
+                pending_attr = true;
+                continue;
+            }
+            if pending_attr {
+                if let Some(name) = extract_fn_name(code) {
+                    push_unique_name(&mut names, name);
+                    pending_attr = false;
+                } else if !code.is_empty() && !code.starts_with("#[") {
+                    pending_attr = false;
+                }
+            }
+        }
+    }
+    names
+}
+
+/// Path-based heuristic for test files: anything under a `tests/` directory
+/// or a file whose stem carries a `test` marker.
+pub fn is_test_file_path(path: &str) -> bool {
+    let normalized = path.replace('\\', "/");
+    if normalized.contains("/tests/") || normalized.starts_with("tests/") {
+        return true;
+    }
+    let file_name = normalized.rsplit('/').next().unwrap_or("");
+    file_name.starts_with("test_")
+        || file_name.ends_with("_test.rs")
+        || file_name.ends_with("_tests.rs")
+}
+
+/// Serializes a red proof record as the canonical commit trailer line.
+pub fn format_red_proof_trailer(record: &RedProofRecord) -> String {
+    format!(
+        "Red-Proof: pre={} tests={} failed={}",
+        record.pre_sha,
+        record.total,
+        record.failed.join(",")
+    )
+}
+
+/// Parses the `Red-Proof:` trailer from a commit message, if present and
+/// well-formed.
+pub fn parse_red_proof_trailer(message: &str) -> Option<RedProofRecord> {
+    for line in message.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("Red-Proof:") {
+            let mut pre_sha: Option<String> = None;
+            let mut total: Option<usize> = None;
+            let mut failed: Option<Vec<String>> = None;
+            for token in rest.split_whitespace() {
+                if let Some(v) = token.strip_prefix("pre=") {
+                    if !v.is_empty() {
+                        pre_sha = Some(v.to_string());
+                    }
+                } else if let Some(v) = token.strip_prefix("tests=") {
+                    total = v.parse::<usize>().ok();
+                } else if let Some(v) = token.strip_prefix("failed=") {
+                    if !v.is_empty() {
+                        failed = Some(
+                            v.split(',')
+                                .map(|s| s.trim().to_string())
+                                .filter(|s| !s.is_empty())
+                                .collect(),
+                        );
+                    }
+                }
+            }
+            let failed = failed?;
+            if failed.is_empty() {
+                return None;
+            }
+            return Some(RedProofRecord {
+                pre_sha: pre_sha?,
+                total: total?,
+                failed,
+            });
+        }
+    }
+    None
+}
+
+/// Locates the most recent ph4 commit in a newest-first history and validates
+/// its red proof trailer against the commit's real parent.
+fn locate_red_proof(commits: &[HistoryCommit]) -> Result<(usize, RedProofRecord), String> {
+    let ph4_idx = commits
+        .iter()
+        .position(|c| c.message.contains("- ph4)"))
+        .ok_or_else(|| {
+            "ERR_RED_PROOF_NO_PH4: nenhum commit de fase 4 encontrado no histórico da branch."
+                .to_string()
+        })?;
+    let ph4 = &commits[ph4_idx];
+    let record = parse_red_proof_trailer(&ph4.message).ok_or_else(|| {
+        "ERR_RED_PROOF_MISSING: o commit da fase 4 não carrega o trailer 'Red-Proof:' — a prova de vermelho não foi registrada.".to_string()
+    })?;
+    if !ph4.parent.starts_with(&record.pre_sha) && !record.pre_sha.starts_with(&ph4.parent) {
+        return Err(format!(
+            "ERR_RED_PROOF_DIVERGENT: o trailer registra pre={} mas o pai real do commit ph4 é {}.",
+            record.pre_sha, ph4.parent
+        ));
+    }
+    Ok((ph4_idx, record))
+}
+
+/// Structural verification of the red proof from branch history alone — the
+/// repetition of the proof that CI performs: a ph4 commit carrying a valid
+/// trailer whose `pre` matches the ph4 commit's parent, followed (later) by
+/// a ph5 commit.
+pub fn verify_red_proof_from_history(commits: &[HistoryCommit]) -> Result<RedProofRecord, String> {
+    let (ph4_idx, record) = locate_red_proof(commits)?;
+    let ph5_idx = commits.iter().position(|c| c.message.contains("- ph5)"));
+    match ph5_idx {
+        Some(idx) if idx < ph4_idx => Ok(record),
+        _ => Err(
+            "ERR_RED_PROOF_NO_PH5: nenhum commit de fase 5 posterior ao ph4 foi encontrado."
+                .to_string(),
+        ),
+    }
+}
+
+fn get_staged_diff_text(dir: Option<&Path>) -> Result<String, String> {
+    let mut cmd = Command::new("git");
+    cmd.args(["diff", "--cached"]);
+    if let Some(d) = dir {
+        cmd.current_dir(d);
+    }
+    let output = cmd
+        .output()
+        .map_err(|e| format!("Falha ao obter diff do stage: {}", e))?;
+    Ok(String::from_utf8_lossy(&output.stdout).to_string())
+}
+
+fn get_head_sha(dir: Option<&Path>) -> Result<String, String> {
+    let mut cmd = Command::new("git");
+    cmd.args(["rev-parse", "HEAD"]);
+    if let Some(d) = dir {
+        cmd.current_dir(d);
+    }
+    let output = cmd
+        .output()
+        .map_err(|e| format!("Falha ao executar git rev-parse: {}", e))?;
+    if !output.status.success() {
+        return Err("HEAD inexistente: repositório sem commits".to_string());
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
+}
+
+fn get_branch_history_with_parents(dir: Option<&Path>, base: &str) -> Vec<HistoryCommit> {
+    let mut cmd = Command::new("git");
+    cmd.args([
+        "log",
+        &format!("{}..HEAD", base),
+        "--pretty=format:%H%x1f%P%x1f%B%x1e",
+    ]);
+    if let Some(d) = dir {
+        cmd.current_dir(d);
+    }
+    let output = match cmd.output() {
+        Ok(o) if o.status.success() => o,
+        _ => return vec![],
+    };
+    let text = String::from_utf8_lossy(&output.stdout);
+    let mut commits = Vec::new();
+    for record in text.split('\u{1e}') {
+        let record = record.trim_start_matches('\n');
+        if record.trim().is_empty() {
+            continue;
+        }
+        let mut parts = record.splitn(3, '\u{1f}');
+        let sha = parts.next().unwrap_or("").trim().to_string();
+        let parents = parts.next().unwrap_or("");
+        let parent = parents.split_whitespace().next().unwrap_or("").to_string();
+        let message = parts.next().unwrap_or("").trim().to_string();
+        if !sha.is_empty() {
+            commits.push(HistoryCommit {
+                sha,
+                parent,
+                message,
+            });
+        }
+    }
+    commits
+}
+
+/// Decides whether a `cargo test` run proves the filtered test passed: the
+/// process must have succeeded AND at least one suite must report `ok` with
+/// a non-zero pass count. A filter that matches nothing exits 0 with only
+/// "0 passed" lines — that is "not proven", never a pass.
+pub fn test_run_proves_pass(output: &str, success: bool) -> bool {
+    if !success {
+        return false;
+    }
+    output
+        .lines()
+        .any(|l| l.contains("test result: ok") && !l.contains("0 passed"))
+}
+
+/// Runs a single named test with `cargo test` in `root`; returns true only
+/// when the run proves the test passed (see `test_run_proves_pass`).
+fn run_single_test(root: &Path, name: &str) -> bool {
+    let output = Command::new("cargo")
+        .args(["test", "--", name])
+        .current_dir(root)
+        .output();
+    match output {
+        Ok(o) => test_run_proves_pass(&String::from_utf8_lossy(&o.stdout), o.status.success()),
+        Err(_) => false,
+    }
+}
+
+/// Executes the Phase 4 red proof: copies the staged test files into a
+/// temporary worktree at HEAD (the previous tree), runs each new test there
+/// and demands at least one failure.
+fn execute_red_proof(
+    dir: Option<&Path>,
+    names: &[String],
+    staged_files: &[String],
+    theme: &Theme,
+) -> Result<RedProofRecord, String> {
+    let root = dir.unwrap_or(Path::new("."));
+    if !root.join("Cargo.toml").exists() {
+        return Err(
+            "ERR_RED_PROOF_UNSUPPORTED: a prova de vermelho executável está implementada apenas para projetos Rust (Cargo.toml na raiz). Consulte docs/spec-207-prova-de-vermelho-fase-4.md."
+                .to_string(),
+        );
+    }
+
+    let head_full = get_head_sha(dir)?;
+    let pre_sha: String = head_full.chars().take(12).collect();
+
+    // Arquivos staged que carregam testes: sob tests/ ou com #[test] no conteúdo.
+    let mut test_files: Vec<String> = Vec::new();
+    for file in staged_files {
+        if is_test_file_path(file) {
+            test_files.push(file.clone());
+            continue;
+        }
+        let mut cmd = Command::new("git");
+        cmd.args(["show", &format!(":{}", file)]);
+        if let Some(d) = dir {
+            cmd.current_dir(d);
+        }
+        if let Ok(out) = cmd.output() {
+            let content = String::from_utf8_lossy(&out.stdout);
+            if content.contains("#[test]") || content.contains("#[tokio::test]") {
+                test_files.push(file.clone());
+            }
+        }
+    }
+
+    let tmp = tempfile::tempdir()
+        .map_err(|e| format!("Falha ao criar diretório temporário da prova: {}", e))?;
+    let wt_path = tmp.path().join("red-proof-wt");
+
+    let mut add_cmd = Command::new("git");
+    add_cmd.args([
+        "worktree",
+        "add",
+        "--detach",
+        &wt_path.to_string_lossy(),
+        "HEAD",
+    ]);
+    if let Some(d) = dir {
+        add_cmd.current_dir(d);
+    }
+    let add_out = add_cmd
+        .output()
+        .map_err(|e| format!("Falha ao criar worktree da prova: {}", e))?;
+    if !add_out.status.success() {
+        return Err(format!(
+            "Falha ao criar worktree da prova em HEAD: {}",
+            String::from_utf8_lossy(&add_out.stderr).trim()
+        ));
+    }
+
+    let proof_result = (|| -> Result<Vec<String>, String> {
+        // Copia a versão staged de cada arquivo de teste para o worktree.
+        for file in &test_files {
+            let mut cmd = Command::new("git");
+            cmd.args(["show", &format!(":{}", file)]);
+            if let Some(d) = dir {
+                cmd.current_dir(d);
+            }
+            let out = cmd
+                .output()
+                .map_err(|e| format!("Falha ao ler '{}' do stage: {}", file, e))?;
+            if !out.status.success() {
+                return Err(format!("Falha ao ler '{}' do stage", file));
+            }
+            let dest = wt_path.join(file);
+            if let Some(parent) = dest.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Falha ao criar diretório no worktree: {}", e))?;
+            }
+            fs::write(&dest, &out.stdout)
+                .map_err(|e| format!("Falha ao copiar '{}' para o worktree: {}", file, e))?;
+        }
+
+        let mut failed: Vec<String> = Vec::new();
+        for name in names {
+            let passed = run_single_test(&wt_path, name);
+            if passed {
+                println!("  Red-Proof: '{}' PASSOU na árvore anterior (verde)", name);
+            } else {
+                println!(
+                    "  Red-Proof: '{}' FALHOU na árvore anterior (vermelho ✓)",
+                    name
+                );
+                failed.push(name.clone());
+            }
+        }
+        Ok(failed)
+    })();
+
+    // Limpeza do worktree em todos os caminhos.
+    let mut rm_cmd = Command::new("git");
+    rm_cmd.args(["worktree", "remove", "--force", &wt_path.to_string_lossy()]);
+    if let Some(d) = dir {
+        rm_cmd.current_dir(d);
+    }
+    let _ = rm_cmd.output();
+    let mut prune_cmd = Command::new("git");
+    prune_cmd.args(["worktree", "prune"]);
+    if let Some(d) = dir {
+        prune_cmd.current_dir(d);
+    }
+    let _ = prune_cmd.output();
+
+    let failed = proof_result?;
+    if failed.is_empty() {
+        return Err(format!(
+            "ERR_RED_PROOF_BORN_GREEN: todos os {} teste(s) novo(s) já passam na árvore anterior ({}). Teste que nasce verde não prova nada — ajuste o teste para falhar antes da implementação.",
+            names.len(),
+            theme.cyan(&pre_sha)
+        ));
+    }
+
+    Ok(RedProofRecord {
+        pre_sha,
+        total: names.len(),
+        failed,
+    })
+}
+
+/// Phase 5 gate: validates the ph4 trailer from history and re-runs every
+/// test that was red, demanding all of them green on the current tree.
+fn verify_phase5_green_gate(dir: Option<&Path>) -> Result<RedProofRecord, String> {
+    let root = dir.unwrap_or(Path::new("."));
+    if !root.join("Cargo.toml").exists() {
+        return Err(
+            "ERR_RED_PROOF_UNSUPPORTED: a conferência da fase 5 está implementada apenas para projetos Rust (Cargo.toml na raiz). Consulte docs/spec-207-prova-de-vermelho-fase-4.md."
+                .to_string(),
+        );
+    }
+    let history = get_branch_history_with_parents(dir, "main");
+    let (_, record) = locate_red_proof(&history)?;
+
+    let mut still_red: Vec<String> = Vec::new();
+    for name in &record.failed {
+        if run_single_test(root, name) {
+            println!("  Red-Proof: '{}' agora passa (verde ✓)", name);
+        } else {
+            println!("  Red-Proof: '{}' AINDA falha na árvore atual", name);
+            still_red.push(name.clone());
+        }
+    }
+    if !still_red.is_empty() {
+        return Err(format!(
+            "ERR_RED_PROOF_STILL_RED: a fase 5 exige os testes da prova de vermelho verdes; ainda falham: {}.",
+            still_red.join(", ")
+        ));
+    }
+    Ok(record)
+}
+
+// ----------------------------------------------------------------------------
 // CLI Execution Handlers
 // ----------------------------------------------------------------------------
 
@@ -645,8 +1110,9 @@ pub fn handle_commit(cz: &CommitArgs, dir: Option<&Path>, theme: &Theme) -> Opti
     );
 
     // Validação de Phase Guards no stage (desativada quando force = true ou chore)
+    let mut staged_files: Vec<String> = Vec::new();
     if !cz.force && !is_chore {
-        let staged_files = match get_staged_files(dir) {
+        staged_files = match get_staged_files(dir) {
             Ok(f) => f,
             Err(e) => {
                 eprintln!("{}: {}", theme.red_bold("Erro"), e);
@@ -660,9 +1126,67 @@ pub fn handle_commit(cz: &CommitArgs, dir: Option<&Path>, theme: &Theme) -> Opti
         }
     }
 
+    // Portões da Prova de Vermelho (cccp#207): fase 4 executa a prova contra a
+    // árvore anterior e registra o trailer; fase 5 confere o trailer e exige
+    // os mesmos testes verdes na árvore atual.
+    let mut red_proof_trailer: Option<String> = None;
+    if !cz.force && !is_chore && !cz.dry_run {
+        if phase == DdtddPhase::Ph4 {
+            let diff_text = match get_staged_diff_text(dir) {
+                Ok(t) => t,
+                Err(e) => {
+                    eprintln!("{}: {}", theme.red_bold("Erro"), e);
+                    return Some(ExitCode::FAILURE);
+                }
+            };
+            let names = extract_test_names_from_diff(&diff_text);
+            if names.is_empty() {
+                eprintln!(
+                    "{}: ERR_RED_PROOF_NO_TESTS: nenhum teste novo ou alterado foi identificado no stage. A fase 4 exige teste comprovadamente falho (docs/spec-207-prova-de-vermelho-fase-4.md).",
+                    theme.red_bold("Prova de Vermelho Barrada")
+                );
+                return Some(ExitCode::FAILURE);
+            }
+            println!(
+                "  Executando Prova de Vermelho contra a árvore anterior ({} teste(s))...",
+                names.len()
+            );
+            match execute_red_proof(dir, &names, &staged_files, theme) {
+                Ok(record) => {
+                    println!(
+                        "  {} Prova registrada: {} de {} teste(s) vermelhos na árvore anterior.",
+                        theme.green("✓"),
+                        record.failed.len(),
+                        record.total
+                    );
+                    red_proof_trailer = Some(format_red_proof_trailer(&record));
+                }
+                Err(e) => {
+                    eprintln!("{}: {}", theme.red_bold("Prova de Vermelho Barrada"), e);
+                    return Some(ExitCode::FAILURE);
+                }
+            }
+        } else if phase == DdtddPhase::Ph5 {
+            println!("  Conferindo Prova de Vermelho da fase 4...");
+            match verify_phase5_green_gate(dir) {
+                Ok(record) => {
+                    println!(
+                        "  {} Prova conferida: os {} teste(s) vermelhos da fase 4 estão verdes.",
+                        theme.green("✓"),
+                        record.failed.len()
+                    );
+                }
+                Err(e) => {
+                    eprintln!("{}: {}", theme.red_bold("Prova de Vermelho Barrada"), e);
+                    return Some(ExitCode::FAILURE);
+                }
+            }
+        }
+    }
+
     let final_kind = cz.commit_type.as_deref().unwrap_or(&kind);
     let is_chore_branch = final_kind == "chore" || final_kind == "ci" || final_kind == "build";
-    let formatted_msg = if is_chore_branch && cz.phase.is_none() {
+    let mut formatted_msg = if is_chore_branch && cz.phase.is_none() {
         let scope_part = match cz.scope.as_deref() {
             Some(s) if !s.trim().is_empty() => format!("({})", s.trim()),
             _ => String::new(),
@@ -671,6 +1195,9 @@ pub fn handle_commit(cz: &CommitArgs, dir: Option<&Path>, theme: &Theme) -> Opti
     } else {
         format_phase_commit(final_kind, cz.scope.as_deref(), summary, ticket_id, phase)
     };
+    if let Some(trailer) = &red_proof_trailer {
+        formatted_msg = format!("{}\n\n{}", formatted_msg, trailer);
+    }
 
     println!("  Mensagem Canônica  : {}", theme.yellow(&formatted_msg));
 
