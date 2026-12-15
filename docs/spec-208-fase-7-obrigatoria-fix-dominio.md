@@ -56,3 +56,14 @@ aplicada ao próprio ciclo por disciplina, não por imposição da ferramenta.
   a fase faltante.
 - `feat` fora de domínio fecha **sem** a exigência.
 - A suíte cobre os dois caminhos (unidade + e2e dirigindo o binário).
+
+## Validação — fase 7 (mutação manual do diff)
+
+Mutantes aplicados sobre `phase7_required`/`validate_phase7_before_close`/
+`is_domain_file`, todos mortos pela suíte (`phase7_guard_test` +
+`phase7_guard_cycle_test`):
+
+1. `kind == "fix"` → `kind == "feat"`: morto (casos `fix` deixam de exigir).
+2. Remoção da condição de domínio: morto (feat em `src/` deixa de exigir).
+3. Sufixo conferido `- ph7)` → `- ph6)`: morto (fix com ph7 passa a recusar).
+4. `is_domain_file` sem o prefixo `lib/`: morto (diff em `lib/` escapa).
