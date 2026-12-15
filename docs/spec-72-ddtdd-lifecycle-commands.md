@@ -31,7 +31,15 @@ ARGUMENTOS:
 OPÇÕES:
   -b, --base <BRANCH>   Branch base para ramificação (padrão: "main", "vN" ou epic ativo)
   -C, --dir <DIR>       Diretório do repositório de trabalho
+      --forge <HOST>    Host da forja (Dia Zero, cccp#209; junto com --repo)
+      --repo <DONO/NOME> Coordenadas do repo na forja (junto com --forge)
 ```
+
+> **Dia Zero (cccp#209):** o contrato completo de invocação programática
+> pelo `gossnab new` — repo vazio (HEAD não nascida), idempotência e os
+> códigos de erro `ERR_START_PARAMS`/`ERR_START_TICKET_NOT_FOUND`/
+> `ERR_START_TICKET_CLOSED`/`ERR_START_FORGE_UNREACHABLE` — está em
+> `docs/spec-209-contrato-start-dia-zero.md`.
 
 ### 2.2 Algoritmo de Execução
 1. **Verificação de Working Tree Limpa:**

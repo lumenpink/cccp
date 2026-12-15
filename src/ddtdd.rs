@@ -866,8 +866,63 @@ pub fn transliterate_slug(text: &str) -> String {
     slug.trim_matches('-').to_string()
 }
 
+// ============================================================================
+// Contrato do start para o Dia Zero (ticket #209 — spec-209)
+// ============================================================================
+
+/// O ticket precisa estar aberto para abrir um ciclo.
+pub fn validate_ticket_open(state: &str) -> Result<(), String> {
+    if state == "open" {
+        Ok(())
+    } else {
+        Err(format!(
+            "ERR_START_TICKET_CLOSED: o ticket existe na forja, mas não está aberto (state='{state}'). \
+             Reabra o ticket ou informe outro número para iniciar o ciclo. \
+             Contrato: docs/spec-209-contrato-start-dia-zero.md"
+        ))
+    }
+}
+
+/// A mensagem de 404 da forja é a que classifica "ticket inexistente".
+pub fn is_not_found_error(msg: &str) -> bool {
+    msg.to_ascii_lowercase().contains("not found")
+}
+
+/// Classifica a consulta do ticket na forja para o `cccp start`:
+/// título (aberto), inexistente, fechado ou forja inacessível — cada causa
+/// com seu código, para o chamador (gossnab new) decidir sem adivinhar.
+pub fn classify_ticket_lookup(
+    result: Result<crate::forges::ForgeIssue, String>,
+) -> Result<String, String> {
+    match result {
+        Ok(issue) => {
+            validate_ticket_open(&issue.state)?;
+            Ok(issue.title)
+        }
+        Err(e) if is_not_found_error(&e) => Err(format!(
+            "ERR_START_TICKET_NOT_FOUND: {e}. \
+             Crie o ticket na forja antes de iniciar o ciclo (no Dia Zero, o ticket de inauguração precede o start). \
+             Contrato: docs/spec-209-contrato-start-dia-zero.md"
+        )),
+        Err(e) => Err(format!(
+            "ERR_START_FORGE_UNREACHABLE: {e}. \
+             Sem resposta da forja e sem cache local, o start não grava estado parcial. \
+             Contrato: docs/spec-209-contrato-start-dia-zero.md"
+        )),
+    }
+}
+
 /// Dispatches `cccp start <id> [--base <b>]`
 pub fn handle_start(args: &StartArgs, dir: Option<&Path>, theme: &Theme) -> ExitCode {
+    // 0. Contrato do Dia Zero (spec-209): --forge e --repo são um par.
+    if args.forge.is_some() != args.repo.is_some() {
+        eprintln!(
+            "{}: ERR_START_PARAMS: --forge e --repo devem ser informados juntos (contrato do Dia Zero, docs/spec-209-contrato-start-dia-zero.md)",
+            theme.red_bold("Erro GOST (Fase 2)")
+        );
+        return ExitCode::FAILURE;
+    }
+
     // 1. Verifica se working tree está limpa
     let mut cmd_status = Command::new("git");
     cmd_status.args(["status", "--porcelain"]);
@@ -904,40 +959,73 @@ pub fn handle_start(args: &StartArgs, dir: Option<&Path>, theme: &Theme) -> Exit
         }
     }
 
-    let ticket_title = match resolved_title {
-        Some(t) => t,
-        None => {
-            let mut remote_title: Option<String> = None;
-            if let Ok(git_repo) = crate::git::GitRepo::open(dir) {
-                if let Ok(forge_info) = crate::forges::detect_forge_from_repo(&git_repo) {
-                    let client = crate::forges::ForgeClient::new();
-                    match client.fetch_single_issue(&forge_info, args.id) {
-                        Ok(issue) => {
-                            remote_title = Some(issue.title);
-                        }
-                        Err(err) => {
-                            eprintln!(
-                                "{} Consulta remota à forja falhou para o Ticket #{}: {}",
-                                theme.yellow("!"),
-                                args.id,
-                                err
-                            );
-                        }
-                    }
-                }
+    // 2b. Coordenadas da forja (spec-209): --forge/--repo explícitos têm
+    // precedência; sem eles, detecta pelo remote origin.
+    let forge_info: Option<crate::forges::RepoForgeInfo> = match (&args.forge, &args.repo) {
+        (Some(host), Some(repo)) => {
+            let parts: Vec<&str> = repo.split('/').filter(|s| !s.is_empty()).collect();
+            if parts.len() != 2 {
+                eprintln!(
+                    "{}: ERR_START_PARAMS: --repo deve ser '<dono>/<nome>' (recebido: '{repo}'). Contrato: docs/spec-209-contrato-start-dia-zero.md",
+                    theme.red_bold("Erro GOST (Fase 2)")
+                );
+                return ExitCode::FAILURE;
             }
-
-            match remote_title {
-                Some(t) => t,
+            match crate::forges::forge_info_from_parts(host, parts[0], parts[1]) {
+                Some(info) => Some(info),
                 None => {
                     eprintln!(
-                        "{}: Ticket #{} não encontrado na forja nem no cache local. Crie o ticket antes de iniciar o ciclo com 'cccp ticket new'.",
-                        theme.red_bold("Erro GOST (Fase 2)"),
-                        args.id
+                        "{}: ERR_START_PARAMS: não foi possível montar as coordenadas da forja a partir de --forge '{host}' e --repo '{repo}'.",
+                        theme.red_bold("Erro GOST (Fase 2)")
                     );
                     return ExitCode::FAILURE;
                 }
             }
+        }
+        _ => crate::git::GitRepo::open(dir)
+            .ok()
+            .and_then(|r| crate::forges::detect_forge_from_repo(&r).ok()),
+    };
+
+    // 2c. A resposta da forja governa quando ela responde: ticket fechado ou
+    // inexistente é erro duro e distinto, mesmo com cache local presente.
+    // Forja inacessível cai para o cache (uso interativo offline).
+    let mut unreachable_note: Option<String> = None;
+    let mut remote_title: Option<String> = None;
+    if let Some(info) = &forge_info {
+        let client = crate::forges::ForgeClient::new();
+        match classify_ticket_lookup(client.fetch_single_issue(info, args.id)) {
+            Ok(t) => remote_title = Some(t),
+            Err(e)
+                if e.starts_with("ERR_START_TICKET_NOT_FOUND")
+                    || e.starts_with("ERR_START_TICKET_CLOSED") =>
+            {
+                eprintln!("{}: {}", theme.red_bold("Erro GOST (Fase 2)"), e);
+                return ExitCode::FAILURE;
+            }
+            Err(e) => {
+                eprintln!(
+                    "{} Consulta remota à forja falhou para o Ticket #{}: {}",
+                    theme.yellow("!"),
+                    args.id,
+                    e
+                );
+                unreachable_note = Some(e);
+            }
+        }
+    }
+
+    let ticket_title = match remote_title.or(resolved_title) {
+        Some(t) => t,
+        None => {
+            let msg = unreachable_note.unwrap_or_else(|| {
+                format!(
+                    "ERR_START_FORGE_UNREACHABLE: nenhuma forja identificada (sem remote 'origin' e sem --forge/--repo) e o Ticket #{} não está no cache local .antigravity/tickets.md. Contrato: docs/spec-209-contrato-start-dia-zero.md",
+                    args.id
+                )
+            });
+            eprintln!("{}: {}", theme.red_bold("Erro GOST (Fase 2)"), msg);
+            return ExitCode::FAILURE;
         }
     };
 
@@ -961,10 +1049,55 @@ pub fn handle_start(args: &StartArgs, dir: Option<&Path>, theme: &Theme) -> Exit
         .map(|o| o.status.success())
         .unwrap_or(false);
 
+    // Idempotência (spec-209): se a branch do ticket já é a ativa, o ciclo já
+    // está aberto — sucesso sem tocar em nada.
+    let already_active = get_current_branch(dir)
+        .map(|b| b == branch_name)
+        .unwrap_or(false);
+
+    // Repo vazio (Dia Zero): HEAD não nascida — não há commit base; a branch
+    // nasce apenas como referência simbólica do HEAD.
+    let head_unborn = {
+        let mut cmd = Command::new("git");
+        cmd.args(["rev-parse", "--verify", "HEAD"]);
+        if let Some(d) = dir {
+            cmd.current_dir(d);
+        }
+        !cmd.output().map(|o| o.status.success()).unwrap_or(false)
+    };
+
+    if already_active {
+        println!(
+            "  Ciclo já ativo nesta branch: {}",
+            theme.cyan(&branch_name)
+        );
+        println!(
+            "✓ {} Branch ativa configurada com sucesso!",
+            theme.green("Fase 2 (Branch):")
+        );
+        println!(
+            "  {} {}",
+            theme.gold_bold("Próximo Passo Obrigatório:"),
+            theme.cyan("Fase 3 (Doc/Spec): elabore a documentação em docs/ e README.md")
+        );
+        return ExitCode::SUCCESS;
+    }
+
     let checkout_res = if branch_exists {
         println!("  Branch existente detectada: {}", theme.cyan(&branch_name));
         let mut cmd = Command::new("git");
         cmd.args(["checkout", &branch_name]);
+        if let Some(d) = dir {
+            cmd.current_dir(d);
+        }
+        cmd.status()
+    } else if head_unborn {
+        println!(
+            "  Criando branch em repo vazio (HEAD não nascida): {}",
+            theme.green(&branch_name)
+        );
+        let mut cmd = Command::new("git");
+        cmd.args(["checkout", "-b", &branch_name]);
         if let Some(d) = dir {
             cmd.current_dir(d);
         }

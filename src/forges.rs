@@ -230,6 +230,17 @@ pub fn parse_remote_url(url: &str) -> Option<RepoForgeInfo> {
     Some(RepoForgeInfo::new(provider, host.to_string(), owner, repo))
 }
 
+/// Builds forge coordinates from explicit parts (Dia Zero contract,
+/// cccp#209): host + owner + repo, without a git remote. The provider is
+/// classified by the same host heuristics as remote URL parsing.
+/// Returns `None` when any part is empty.
+pub fn forge_info_from_parts(host: &str, owner: &str, repo: &str) -> Option<RepoForgeInfo> {
+    if host.trim().is_empty() || owner.trim().is_empty() || repo.trim().is_empty() {
+        return None;
+    }
+    parse_remote_url(&format!("https://{}/{}/{}", host, owner, repo))
+}
+
 /// Detects the remote forge and coordinates from the git repository
 pub fn detect_forge_from_repo(repo: &GitRepo) -> Result<RepoForgeInfo, String> {
     let output = Command::new("git")
