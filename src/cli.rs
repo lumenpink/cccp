@@ -358,6 +358,16 @@ pub struct StartArgs {
     /// Base branch to branch off from (defaults to main)
     #[arg(short = 'b', long = "base")]
     pub base: Option<String>,
+
+    /// Forge host (e.g. gambi.2lp.in) — Dia Zero contract (spec-209):
+    /// must be given together with --repo; skips origin remote detection
+    #[arg(long = "forge")]
+    pub forge: Option<String>,
+
+    /// Forge repository coordinates as <owner>/<repo> — must be given
+    /// together with --forge
+    #[arg(long = "repo")]
+    pub repo: Option<String>,
 }
 
 #[derive(Debug, Args, Clone, Default)]
