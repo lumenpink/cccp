@@ -83,7 +83,7 @@ OPÇÕES:
    - **Trava de `ph5` (Green Implement):**
      - O trailer `Red-Proof:` do commit `ph4` é validado contra o pai real do commit e os testes que estavam vermelhos são reexecutados na árvore atual. O comando EXIGE que todos passem (`ERR_RED_PROOF_STILL_RED`).
    - **Trava de `ph7` (Mutation Test):**
-     - Exige que o commit anterior ou arquivos incluam testes antes da refatoração.
+     - Obrigatoriedade cobrada no fechamento (cccp#208, `docs/spec-208-fase-7-obrigatoria-fix-dominio.md`): o `cccp close` recusa (`ERR_PHASE7_REQUIRED`) quando o ticket é `fix` ou o diff da branch toca código de domínio (`src/`/`lib/` fora de testes) e o histórico da branch não contém commit `- ph7)`. Fora desse escopo, a fase 7 segue recomendada, não exigida.
 4. **Formatação Padronizada da Mensagem:**
    - Formato gerado: `<tipo>(<escopo>): <resumo> (ref #<id> - ph<N>)` ou `<tipo>: <resumo> (ref #<id> - ph<N>)`.
 
