@@ -8,7 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const LAUDO: &str = "[Summary]\nFechamento de teste do ciclo da guarda de fase sete obrigatoria para fix e dominio.\n\n[Solution]\nCorpo de laudo sintetico usado apenas para exercitar o portao do fechamento no fixture.\n\n[Validation]\nOs testes de ciclo verificam a recusa sem a fase sete e o fechamento com ela presente.";
+const LAUDO: &str = "[Summary]:\nFechamento de teste do ciclo da guarda de fase sete obrigatoria para fix e dominio.\n\n[Solution]:\nCorpo de laudo sintetico usado apenas para exercitar o portao do fechamento no fixture.\n\n[Validation]:\nOs testes de ciclo verificam a recusa sem a fase sete e o fechamento com ela presente.";
 
 fn git(dir: &Path, args: &[&str]) {
     let out = Command::new("git")
@@ -24,10 +24,7 @@ fn git(dir: &Path, args: &[&str]) {
 }
 
 fn fixture(name: &str, branch: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "cccp-phase7-{name}-{}",
-        std::process::id()
-    ));
+    let dir = std::env::temp_dir().join(format!("cccp-phase7-{name}-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::create_dir_all(dir.join("docs")).unwrap();
@@ -60,13 +57,11 @@ fn head(dir: &Path) -> String {
 }
 
 fn run_close(dir: &Path) -> (bool, String) {
-    let body = dir.join("laudo.txt");
-    fs::write(&body, LAUDO).unwrap();
     // Mudança staged: o commit de fechamento precisa de conteúdo.
     fs::write(dir.join("README.md"), "# fixture\nfechamento\n").unwrap();
     git(dir, &["add", "README.md"]);
     let out = Command::new(env!("CARGO_BIN_EXE_cccp"))
-        .args(["close", "--body-file", body.to_str().unwrap()])
+        .args(["close", "fechamento do ciclo", "--body", LAUDO])
         .current_dir(dir)
         .output()
         .expect("cccp deve executar");
@@ -133,7 +128,10 @@ fn test_close_refuses_domain_feat_without_phase7() {
     );
     let before = head(&dir);
     let (ok, output) = run_close(&dir);
-    assert!(!ok, "close de feat em domínio sem ph7 devia falhar: {output}");
+    assert!(
+        !ok,
+        "close de feat em domínio sem ph7 devia falhar: {output}"
+    );
     assert!(output.contains("ERR_PHASE7_REQUIRED"), "saída: {output}");
     assert_eq!(head(&dir), before);
     let _ = fs::remove_dir_all(&dir);

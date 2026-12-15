@@ -14,7 +14,7 @@ fn test_is_domain_file_accepts_production_paths() {
 #[test]
 fn test_is_domain_file_rejects_tests_and_docs() {
     assert!(!is_domain_file("src/foo_test.rs"));
-    assert!(!is_domain_file("src/tests.rs"));
+    assert!(!is_domain_file("src/test_utils.rs"));
     assert!(!is_domain_file("tests/phase7_guard_test.rs"));
     assert!(!is_domain_file("docs/spec.md"));
     assert!(!is_domain_file("Cargo.toml"));

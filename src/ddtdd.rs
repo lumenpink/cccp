@@ -1008,6 +1008,81 @@ pub fn handle_start(args: &StartArgs, dir: Option<&Path>, theme: &Theme) -> Exit
 }
 
 /// Dispatches `cccp commit [summary]` in DD-TDD automated flow
+// ============================================================================
+// Fase 7 obrigatória (ticket #208 — GOST §5.3/§7.2 via gost#52)
+// ============================================================================
+
+/// Arquivo de código de domínio: produção sob `src/` ou `lib/`, excluídos os
+/// arquivos de teste (mesma heurística de caminhos da prova de vermelho).
+pub fn is_domain_file(path: &str) -> bool {
+    let p = path.replace('\\', "/");
+    (p.starts_with("src/") || p.starts_with("lib/")) && !is_test_file_path(&p)
+}
+
+/// A fase 7 (mutação) é obrigatória quando o ticket é `fix` ou o diff da
+/// branch toca código de domínio.
+pub fn phase7_required(kind: &str, diff_files: &[&str]) -> bool {
+    kind == "fix" || diff_files.iter().any(|f| is_domain_file(f))
+}
+
+/// Portão do fechamento (ph9): exige a fase 7 cumprida quando
+/// [`phase7_required`]. Cumprida = histórico da branch contém commit `- ph7)`.
+pub fn validate_phase7_before_close(
+    kind: &str,
+    diff_files: &[&str],
+    log_messages: &[String],
+) -> Result<(), String> {
+    if !phase7_required(kind, diff_files) {
+        return Ok(());
+    }
+    if log_messages.iter().any(|m| m.contains("- ph7)")) {
+        return Ok(());
+    }
+    let motivo = if kind == "fix" {
+        "o ticket é do tipo 'fix'".to_string()
+    } else {
+        let arquivos: Vec<&str> = diff_files
+            .iter()
+            .copied()
+            .filter(|f| is_domain_file(f))
+            .collect();
+        format!("o diff toca código de domínio ({})", arquivos.join(", "))
+    };
+    Err(format!(
+        "ERR_PHASE7_REQUIRED: a fase 7 (mutação) é obrigatória antes do fechamento porque {motivo} \
+         (GOST §5.3/§7.2), mas nenhum commit '- ph7)' foi encontrado no histórico da branch. \
+         Execute a fase 7 (testes de mutação do diff) e tente fechar novamente. \
+         Spec: docs/spec-208-fase-7-obrigatoria-fix-dominio.md"
+    ))
+}
+
+/// Arquivos do diff da branch contra a base, somados aos arquivos staged
+/// (o commit de fechamento pode carregar arquivos de domínio).
+fn branch_diff_files(dir: Option<&Path>) -> Vec<String> {
+    let mut files: Vec<String> = Vec::new();
+    for args in [
+        vec!["diff", "--name-only", "main...HEAD"],
+        vec!["diff", "--cached", "--name-only"],
+    ] {
+        let mut cmd = Command::new("git");
+        cmd.args(&args).env("GIT_CONFIG_NOSYSTEM", "1");
+        if let Some(d) = dir {
+            cmd.current_dir(d);
+        }
+        if let Ok(out) = cmd.output() {
+            if out.status.success() {
+                for line in String::from_utf8_lossy(&out.stdout).lines() {
+                    let f = line.trim().to_string();
+                    if !f.is_empty() && !files.contains(&f) {
+                        files.push(f);
+                    }
+                }
+            }
+        }
+    }
+    files
+}
+
 pub fn handle_commit(cz: &CommitArgs, dir: Option<&Path>, theme: &Theme) -> Option<ExitCode> {
     let summary = cz.summary.as_ref().or(cz.message.as_ref())?;
     let branch = match get_current_branch(dir) {
@@ -1256,6 +1331,18 @@ pub fn handle_close(args: &CloseArgs, dir: Option<&Path>, theme: &Theme) -> Exit
             return ExitCode::FAILURE;
         }
     };
+
+    // Portão da fase 7 (ticket #208): fix ou diff em domínio exigem a mutação
+    // cumprida antes do fechamento.
+    {
+        let diff_files = branch_diff_files(dir);
+        let diff_refs: Vec<&str> = diff_files.iter().map(|s| s.as_str()).collect();
+        let messages = get_branch_recent_commit_messages(dir, "main");
+        if let Err(e) = validate_phase7_before_close(&kind, &diff_refs, &messages) {
+            eprintln!("{}: {}", theme.red_bold("Fase 7 Barrada"), e);
+            return ExitCode::FAILURE;
+        }
+    }
 
     let body = if let Some(ref b) = args.body {
         b.clone()
