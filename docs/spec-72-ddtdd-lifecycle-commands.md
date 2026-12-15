@@ -79,9 +79,9 @@ OPÇÕES:
    - **Trava de `ph3` (Doc/Spec):**
      - O diff do stage (`git diff --cached --name-only`) NÃO PODE conter arquivos sob `src/`, `lib/`, `tests/`, `bin/`, `R/`. Apenas arquivos em `docs/`, `SPEC.md`, `README.md`, etc., são permitidos.
    - **Trava de `ph4` (Red Test):**
-     - O executor nativo de testes da linguagem é disparado em modo restrito. O comando EXIGE falha nos testes para validar o teste vermelho. Se os testes passarem sem falha, o commit é abortado.
+     - Prova de vermelho executada (cccp#207, `docs/spec-207-prova-de-vermelho-fase-4.md`): os testes novos/alterados do stage são executados contra a árvore anterior (worktree temporário em HEAD) e o comando EXIGE pelo menos uma falha. Teste que nasce verde aborta o commit (`ERR_RED_PROOF_BORN_GREEN`). A prova é registrada no corpo do commit no trailer `Red-Proof: pre=<sha> tests=<n> failed=<nomes>`.
    - **Trava de `ph5` (Green Implement):**
-     - O executor nativo de testes é disparado. O comando EXIGE que todos os testes passem com sucesso.
+     - O trailer `Red-Proof:` do commit `ph4` é validado contra o pai real do commit e os testes que estavam vermelhos são reexecutados na árvore atual. O comando EXIGE que todos passem (`ERR_RED_PROOF_STILL_RED`).
    - **Trava de `ph7` (Mutation Test):**
      - Exige que o commit anterior ou arquivos incluam testes antes da refatoração.
 4. **Formatação Padronizada da Mensagem:**
