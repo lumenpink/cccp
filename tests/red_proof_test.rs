@@ -4,7 +4,8 @@
 
 use cccp::ddtdd::{
     extract_test_names_from_diff, format_red_proof_trailer, is_test_file_path,
-    parse_red_proof_trailer, verify_red_proof_from_history, HistoryCommit, RedProofRecord,
+    parse_red_proof_trailer, test_run_proves_pass, verify_red_proof_from_history, HistoryCommit,
+    RedProofRecord,
 };
 
 #[test]
@@ -56,12 +57,17 @@ diff --git a/tests/existing_test.rs b/tests/existing_test.rs
 #[test]
 fn test_extract_names_dedupes_and_ignores_production_code() {
     let diff = "\
+diff --git a/tests/um_test.rs b/tests/um_test.rs
+--- a/tests/um_test.rs
++++ b/tests/um_test.rs
 @@ -1,3 +1,4 @@
 +#[test]
 +fn test_um() {}
 +#[test]
 +fn test_um() {}
 diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
 @@ -5,3 +5,4 @@ pub fn dobro(x: i32) -> i32 {
 +pub fn triplo(x: i32) -> i32 { x * 3 }
 ";
@@ -103,10 +109,7 @@ fn test_red_proof_trailer_roundtrip() {
         "Red-Proof: pre=2d40136abcde tests=3 failed=test_dobro,test_triplo"
     );
 
-    let message = format!(
-        "test: add failing tests (ref #207 - ph4)\n\n{}",
-        trailer
-    );
+    let message = format!("test: add failing tests (ref #207 - ph4)\n\n{}", trailer);
     let parsed = parse_red_proof_trailer(&message).expect("trailer deve ser parseável");
     assert_eq!(parsed, record);
 }
@@ -140,8 +143,8 @@ fn history_valid() -> Vec<HistoryCommit> {
 
 #[test]
 fn test_verify_history_accepts_valid_proof() {
-    let record = verify_red_proof_from_history(&history_valid())
-        .expect("histórico válido deve verificar");
+    let record =
+        verify_red_proof_from_history(&history_valid()).expect("histórico válido deve verificar");
     assert_eq!(record.pre_sha, "aaa333");
     assert_eq!(record.failed, vec!["test_dobro".to_string()]);
 }
@@ -169,6 +172,51 @@ fn test_verify_history_rejects_without_ph5() {
     let h = history_valid()[1..].to_vec();
     let err = verify_red_proof_from_history(&h).unwrap_err();
     assert!(err.contains("ERR_RED_PROOF_NO_PH5"), "erro: {}", err);
+}
+
+#[test]
+fn test_parse_red_proof_trailer_rejects_empty_failed_list() {
+    // pre e tests válidos, mas nenhum teste vermelho listado: prova vazia.
+    let msg = "test: algo (ref #1 - ph4)\n\nRed-Proof: pre=abc123def456 tests=1 failed=,";
+    assert!(parse_red_proof_trailer(msg).is_none());
+}
+
+#[test]
+fn test_verify_history_rejects_ph5_older_than_ph4() {
+    // Ordem newest-first: ph4 aparece ANTES do ph5 na lista = ph5 é mais
+    // antigo que o ph4 — não pode conferir uma prova que ainda não existia.
+    let h = vec![
+        HistoryCommit {
+            sha: "bbb444".to_string(),
+            parent: "aaa333".to_string(),
+            message: "test: teste do dobro (ref #207 - ph4)\n\nRed-Proof: pre=aaa333 tests=1 failed=test_dobro".to_string(),
+        },
+        HistoryCommit {
+            sha: "ccc555".to_string(),
+            parent: "ddd666".to_string(),
+            message: "feat: implementa dobro (ref #207 - ph5)".to_string(),
+        },
+    ];
+    let err = verify_red_proof_from_history(&h).unwrap_err();
+    assert!(err.contains("ERR_RED_PROOF_NO_PH5"), "erro: {}", err);
+}
+
+#[test]
+fn test_run_proves_pass_requires_real_execution() {
+    let ok_run = "running 1 test\ntest test_dobro ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n";
+    assert!(test_run_proves_pass(ok_run, true));
+
+    // Filtro que não casa nada: exit 0 mas só "0 passed" — não prova nada.
+    let empty_run = "running 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out\n";
+    assert!(!test_run_proves_pass(empty_run, true));
+
+    // Processo falhou: nunca é prova de verde, mesmo com linha ok parcial.
+    assert!(!test_run_proves_pass(ok_run, false));
+
+    // Suíte com FAILED não contém linha "test result: ok" válida.
+    let failed_run =
+        "test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n";
+    assert!(!test_run_proves_pass(failed_run, true));
 }
 
 #[test]
