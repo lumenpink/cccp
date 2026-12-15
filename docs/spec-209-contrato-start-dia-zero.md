@@ -76,3 +76,20 @@ o ticket antes, então o caminho esperado é a resposta da forja.
   fechado / inacessível (`ddtdd::classify_ticket_lookup`,
   `ddtdd::validate_ticket_open`); em repo vazio cria a branch sem ponto de
   partida (`git checkout -b <branch>`), que só move o HEAD simbólico.
+
+## Validação — fase 7 (mutação manual do diff)
+
+Mutantes aplicados sobre o código novo, todos mortos pela suíte
+(`start_contract_test` + `start_dia_zero_test`):
+
+1. `validate_ticket_open` com a comparação invertida: morto.
+2. `is_not_found_error` procurando outro marcador: morto.
+3. Guarda do par `--forge`/`--repo` invertida: morto.
+4. Detecção de HEAD não nascida invertida: morto (o start em repo vazio
+   volta a tentar criar a branch a partir de `main` e falha).
+
+A precedência "resposta da forja governa sobre o cache" não é exercitável
+pela suíte hermética (a consulta é HTTPS); ela é coberta pelos testes de
+unidade da classificação e pela demonstração viva do Dia Zero registrada no
+laudo do ticket (repo descartável na forja real: start com sucesso,
+idempotência, ticket inexistente e ticket fechado).
