@@ -866,7 +866,6 @@ pub fn transliterate_slug(text: &str) -> String {
     slug.trim_matches('-').to_string()
 }
 
-/// Dispatches `cccp start <id> [--base <b>]`
 // ============================================================================
 // Contrato do start para o Dia Zero (ticket #209 — spec-209)
 // ============================================================================
@@ -913,6 +912,7 @@ pub fn classify_ticket_lookup(
     }
 }
 
+/// Dispatches `cccp start <id> [--base <b>]`
 pub fn handle_start(args: &StartArgs, dir: Option<&Path>, theme: &Theme) -> ExitCode {
     // 0. Contrato do Dia Zero (spec-209): --forge e --repo são um par.
     if args.forge.is_some() != args.repo.is_some() {
