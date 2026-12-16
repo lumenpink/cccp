@@ -40,6 +40,47 @@ fn test_is_not_found_error_matches_forge_404_message() {
 }
 
 #[test]
+fn test_is_not_found_error_matches_ureq_status_404_message() {
+    // Formato real do ureq 3.4: o call() erra com Error::StatusCode(404) e a
+    // mensagem produzida pelo fetch_single_issue não contém "not found".
+    assert!(is_not_found_error(
+        "HTTP request to https://gambi.2lp.in/api/v1/repos/lumen/repo/issues/99 failed: http status: 404"
+    ));
+}
+
+#[test]
+fn test_is_not_found_error_rejects_5xx_and_network_failures() {
+    // 5xx não é 404: a forja respondeu, mas não é "ticket inexistente".
+    assert!(!is_not_found_error(
+        "HTTP request to https://gambi.2lp.in/api/v1/repos/lumen/repo/issues/99 failed: http status: 500"
+    ));
+    // Falha de rede de verdade não é 404.
+    assert!(!is_not_found_error(
+        "HTTP request to https://gambi.2lp.in failed: timed out"
+    ));
+}
+
+#[test]
+fn test_classify_ureq_404_message_is_not_found() {
+    let err = classify_ticket_lookup(Err(
+        "HTTP request to https://gambi.2lp.in/api/v1/repos/lumen/repo/issues/99 failed: http status: 404"
+            .to_string(),
+    ))
+    .expect_err("404 do transporte deve ser ticket inexistente");
+    assert!(err.contains("ERR_START_TICKET_NOT_FOUND"), "erro: {err}");
+}
+
+#[test]
+fn test_classify_5xx_message_is_unreachable() {
+    let err = classify_ticket_lookup(Err(
+        "HTTP request to https://gambi.2lp.in/api/v1/repos/lumen/repo/issues/99 failed: http status: 500"
+            .to_string(),
+    ))
+    .expect_err("5xx não pode virar ticket inexistente");
+    assert!(err.contains("ERR_START_FORGE_UNREACHABLE"), "erro: {err}");
+}
+
+#[test]
 fn test_classify_open_issue_returns_title() {
     let title = classify_ticket_lookup(Ok(issue("open"))).expect("ticket aberto deve passar");
     assert_eq!(title, "chore(init): inaugura o app");

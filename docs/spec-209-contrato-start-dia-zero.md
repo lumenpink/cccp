@@ -59,6 +59,14 @@ Nenhum erro abaixo cria branch, altera HEAD ou grava arquivo:
 | `ERR_START_FORGE_UNREACHABLE` | Sem remote e sem `--forge/--repo`, ou a forja não respondeu e não há cache local | ≠ 0 |
 | (mensagem GOST Fase 2) | Árvore de trabalho suja | ≠ 0 |
 
+> Nota de implementação (#216): no ureq 3, o `call()` erra para status
+> não-2xx, então o 404 chega ao `fetch_single_issue` como
+> `Error::StatusCode(404)` e é normalizado no transporte para a mensagem
+> canônica de não-encontrado; o classificador reconhece os dois formatos
+> (canônico e `http status: 404`). Timeout, DNS e 5xx seguem
+> `ERR_START_FORGE_UNREACHABLE` — só o 404 confirmado é NOT_FOUND.
+> Detalhes em `docs/spec-216-classificacao-404-start.md`.
+
 ### Cache local (uso interativo)
 
 Se `.antigravity/tickets.md` contém o título do ticket, ele é usado quando a
