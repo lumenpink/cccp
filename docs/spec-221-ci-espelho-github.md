@@ -59,3 +59,15 @@ mantendo comandos e ordem idênticos. O teste
 `tests/github_workflow_test.rs` trava a equivalência, a guarda, a
 ausência de segredos, de publish/CD e de `NO_PROXY` no workflow do
 GitHub, e o host GHCR das imagens gost-ci no canônico.
+
+## Registro de execução (ticket #221)
+
+- Vermelho da ph4 provado (2 testes pelo motivo certo), verde na ph5;
+  mutantes da guarda e do host interno mortos em verificação manual.
+- fmt e clippy `-D warnings` limpos; suíte sem regressão (os vermelhos
+  de `tests/act_test.rs` são pré-existentes de ambiente, idênticos na
+  main limpa).
+- A CI canônica do PR ficou só em `waiting` (sem a falha de pull
+  `denied` do GHCR); merge pela forja pelo precedente esporo/lirica,
+  com a prova final lida no run do Actions do espelho pós-merge,
+  registrada em comentário no ticket #221.
