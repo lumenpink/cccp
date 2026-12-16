@@ -129,7 +129,7 @@ Relação de testes automatizados, mutação e análise estática executados.
 ### 4.3 Validações Pré-Commit
 1. **Rastreabilidade de Ticket:** O `<id>` do ticket é obtido da branch e conferido com a tag `(closes #<id> - ph9)`.
 2. **Atualização de Documentação/Changelog:** Verifica se `CHANGELOG.md` ou `site/` foi modificado nos commits da branch.
-3. **Persistência e Fechamento no Merge:** Ao executar `cccp merge`, o Laudo presente no corpo do commit `ph9` é extraído e postado como comentário oficial de encerramento na forja primária.
+3. **Persistência e Fechamento no Merge:** A integração é ato exclusivo da forja (cccp#212, `docs/spec-212-merge-exclusivo-da-forja.md`): a branch é pushada, o PR é mergeado na Forgejo e o Laudo do commit `ph9` é postado como comentário oficial de encerramento no ticket. O `cccp merge` está travado (`ERR_MERGE_FORGE_ONLY`).
 
 ---
 
