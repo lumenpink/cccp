@@ -204,9 +204,6 @@ cccp ticket close 133
 cccp ticket close 133 134 -m "Resolved through canonical GOST integration"
 ```
 
-### `cccp merge <branch>`
-Integrates a completed feature or fix branch into the current branch with strict GOST Phase 9 validation:
-- **Lock Check:** Inspects the incoming branch commits for canonical closing tags `(closes #<id>)`. Rejects merge with code 1 if the ticket branch lacks the closing tag.
-- **Automated Ticket Closure:** Upon fast-forward or merge completion, triggers ticket closure on the forge.
-- **Bypass Flag:** `--force` allows administrative override when consciously justified.
+### `cccp merge <branch>` — DESATIVADO (cccp#212)
+Merge é ato exclusivo da forja (GOST §5.1 cl. 10). O comando recusa com `ERR_MERGE_FORGE_ONLY`, sem alterar estado — inclusive com `--force`: abra ou revise o pull request e faça o merge pelo botão ou pela API da Forgejo. O mesmo vale para `cccp epic finish`; e `cccp inbox accept` recusa quando a branch ativa é a main (fora dela, segue o fluxo local). Spec: `docs/spec-212-merge-exclusivo-da-forja.md`.
 
