@@ -1,0 +1,89 @@
+# Espelho de checks pro GitHub Actions.
+# Contrato: docs/spec-221-ci-espelho-github.md
+# Canonico (forja de casa): .forgejo/workflows/ci.yml — este arquivo
+# espelha SOMENTE o job de checks (`test`) de la. O job de publish/CD
+# pra Banca (com segredo da forja) nao roda aqui: publicacao continua
+# exclusiva do workflow canonico.
+name: "CI (checks)"
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: "Checks, Tests & Quality Gates"
+    # Guarda: se a Forgejo ler este arquivo pelo fallback, o job e pulado.
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/lumenpink/gost-ci-cross:latest
+    steps:
+      - name: "Checkout repository"
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Passo so do espelho (contrato, ticket #221): em job de conteiner
+      # o safe.directory que o checkout registra vale so pra HOME
+      # temporaria dele; sem registrar de novo, o git do conteiner
+      # recusa o workspace por dubious ownership.
+      - name: "Registrar workspace como safe.directory"
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      # Passo adaptado do canonico (ticket #221): em job de conteiner o
+      # GitHub forca HOME=/github/home, mas a imagem gost-ci fixa
+      # CARGO_HOME=/root/.cargo; a config vai pros DOIS lugares, senao
+      # o cargo nao le o indice do registro gambi.
+      - name: "Configure Cargo Registry"
+        run: |
+          for DEST in "$HOME/.cargo" ${CARGO_HOME:+"$CARGO_HOME"}; do
+            mkdir -p "$DEST"
+            printf '[registries.gambi]\nindex = "sparse+https://gambi.2lp.in/api/packages/lumen/cargo/"\n[registries.lumen]\nindex = "sparse+https://gambi.2lp.in/api/packages/lumen/cargo/"\n' > "$DEST/config.toml"
+          done
+
+      - name: "Format Check"
+        run: cargo fmt --check
+
+      # So no_proxy minusculo (ticket #221): o compilador de workflows
+      # do GitHub rejeita o arquivo inteiro se a variante em maiusculas
+      # aparece junto no mesmo mapa env. No canonico o par pode ficar.
+      - name: "Clippy Check (Zero Warnings)"
+        env:
+          no_proxy: "localhost,127.0.0.1,::1"
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: "Run Unit & Integration Tests"
+        env:
+          RUST_MIN_STACK: "8388608"
+          no_proxy: "localhost,127.0.0.1,::1"
+        run: cargo test --all-targets
+
+      - name: "Verify Standalone Bash Bundle"
+        run: |
+          ./combine.sh
+          test -s cccp.sh
+          chmod +x cccp.sh
+          ./cccp.sh version || true
+
+      - name: "CCCP Quality Audit"
+        run: |
+          if command -v cccp >/dev/null 2>&1; then
+            cccp check --strict || true
+          fi
+
+      - name: "Sccache Telemetry & Stats"
+        if: always()
+        run: |
+          if command -v sccache >/dev/null 2>&1; then
+            sccache --show-stats || true
+          fi
