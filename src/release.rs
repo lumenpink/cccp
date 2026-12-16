@@ -23,6 +23,256 @@ pub struct ChangelogOptions {
     pub range: Option<String>,
 }
 
+// ============================================================================
+// Guarda de release contra dependência dev (ticket #211 — spec-211)
+// ============================================================================
+
+/// Dependência interna (registro `gambi`) em versão prerelease, encontrada
+/// num manifesto do app que tenta sair como release estável.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DevDependency {
+    pub name: String,
+    pub version_req: String,
+    pub declared_by: String,
+}
+
+/// O requisito de versão contém componente prerelease (`-dev`, `-alpha`, …)?
+/// Examina cada cláusula separada por vírgula, ignorando os operadores.
+pub fn version_req_is_prerelease(req: &str) -> bool {
+    for part in req.split(',') {
+        let p = part
+            .trim()
+            .trim_start_matches(|c: char| matches!(c, '>' | '<' | '=' | '^' | '~' | ' '));
+        let token = p.split('+').next().unwrap_or("");
+        if token.chars().next().is_some_and(|c| c.is_ascii_digit()) && token.contains('-') {
+            return true;
+        }
+    }
+    false
+}
+
+fn parse_manifest(text: &str) -> Option<toml::Value> {
+    text.parse::<toml::Value>().ok()
+}
+
+/// Nome do pacote de um manifesto (`[package] name`).
+pub fn manifest_package_name(text: &str) -> Option<String> {
+    let value = parse_manifest(text)?;
+    value
+        .get("package")
+        .and_then(|p| p.get("name"))
+        .and_then(|n| n.as_str())
+        .map(|s| s.to_string())
+}
+
+/// Tabelas de dependências relevantes de um manifesto: `[dependencies]`,
+/// `[build-dependencies]` e `[workspace.dependencies]`. As
+/// `dev-dependencies` ficam fora — não entram no grafo publicado.
+fn dependency_tables(value: &toml::Value) -> Vec<&toml::Table> {
+    let mut tables = Vec::new();
+    for key in ["dependencies", "build-dependencies"] {
+        if let Some(t) = value.get(key).and_then(|v| v.as_table()) {
+            tables.push(t);
+        }
+    }
+    if let Some(t) = value
+        .get("workspace")
+        .and_then(|w| w.get("dependencies"))
+        .and_then(|v| v.as_table())
+    {
+        tables.push(t);
+    }
+    tables
+}
+
+/// Nome real do pacote de uma dependência (respeita o campo `package`).
+fn dependency_real_name(key: &str, dep: &toml::Value) -> String {
+    dep.as_table()
+        .and_then(|t| t.get("package"))
+        .and_then(|p| p.as_str())
+        .unwrap_or(key)
+        .to_string()
+}
+
+/// Dependências internas de um manifesto: as amarradas ao registro `gambi`,
+/// as locais por `path` e as herdadas do workspace.
+pub fn manifest_internal_deps(text: &str) -> Vec<String> {
+    let Some(value) = parse_manifest(text) else {
+        return Vec::new();
+    };
+    let mut out: Vec<String> = Vec::new();
+    for table in dependency_tables(&value) {
+        for (key, dep) in table {
+            let is_internal = dep.as_table().is_some_and(|t| {
+                t.get("registry").and_then(|r| r.as_str()) == Some("gambi")
+                    || t.contains_key("path")
+                    || t.get("workspace").and_then(|w| w.as_bool()) == Some(true)
+            });
+            if is_internal {
+                let name = dependency_real_name(key, dep);
+                if !out.contains(&name) {
+                    out.push(name);
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Ofensores de um manifesto: dependências com `registry = "gambi"` cujo
+/// requisito de versão é prerelease.
+pub fn scan_manifest_dev_deps(text: &str) -> Vec<DevDependency> {
+    let Some(value) = parse_manifest(text) else {
+        return Vec::new();
+    };
+    let declared_by = manifest_package_name(text).unwrap_or_else(|| "(workspace)".to_string());
+    let mut out = Vec::new();
+    for table in dependency_tables(&value) {
+        for (key, dep) in table {
+            let Some(tbl) = dep.as_table() else { continue };
+            if tbl.get("registry").and_then(|r| r.as_str()) != Some("gambi") {
+                continue;
+            }
+            if let Some(version) = tbl.get("version").and_then(|v| v.as_str()) {
+                if version_req_is_prerelease(version) {
+                    out.push(DevDependency {
+                        name: dependency_real_name(key, dep),
+                        version_req: version.to_string(),
+                        declared_by: declared_by.clone(),
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Ordem topológica de estabilização: dependências antes de dependentes.
+/// Ciclos não travam — o restante entra ao final, em ordem de declaração.
+pub fn stabilization_order(graph: &[(String, Vec<String>)]) -> Vec<String> {
+    fn visit(
+        node: &str,
+        graph: &[(String, Vec<String>)],
+        visited: &mut Vec<String>,
+        order: &mut Vec<String>,
+    ) {
+        if visited.iter().any(|v| v == node) {
+            return;
+        }
+        visited.push(node.to_string());
+        if let Some((_, deps)) = graph.iter().find(|(n, _)| n == node) {
+            for dep in deps.clone() {
+                if graph.iter().any(|(n, _)| n == &dep) {
+                    visit(&dep, graph, visited, order);
+                }
+            }
+        }
+        order.push(node.to_string());
+    }
+
+    let mut visited: Vec<String> = Vec::new();
+    let mut order: Vec<String> = Vec::new();
+    for (node, _) in graph {
+        visit(node, graph, &mut visited, &mut order);
+    }
+    order
+}
+
+/// Guarda prévia do release (spec-211): recusa app Rust com dependência
+/// interna em versão prerelease, antes de qualquer efeito colateral.
+pub fn guard_release_against_dev_deps(repo_root: &Path) -> Result<(), String> {
+    let root_manifest_path = repo_root.join("Cargo.toml");
+    if !root_manifest_path.is_file() {
+        return Ok(());
+    }
+
+    let mut texts: Vec<String> = Vec::new();
+    let root_text = fs::read_to_string(&root_manifest_path)
+        .map_err(|e| format!("ERR_RELEASE_MANIFEST_INVALID: falha ao ler Cargo.toml: {e}"))?;
+    if parse_manifest(&root_text).is_none() {
+        return Err(
+            "ERR_RELEASE_MANIFEST_INVALID: Cargo.toml da raiz não é TOML válido.".to_string(),
+        );
+    }
+
+    // Membros do workspace (com expansão de glob simples `prefixo/*`).
+    let mut member_dirs: Vec<PathBuf> = Vec::new();
+    if let Some(members) = parse_manifest(&root_text)
+        .as_ref()
+        .and_then(|v| v.get("workspace"))
+        .and_then(|w| w.get("members"))
+        .and_then(|m| m.as_array())
+    {
+        for member in members.iter().filter_map(|m| m.as_str()) {
+            if let Some(prefix) = member.strip_suffix("/*") {
+                let base = repo_root.join(prefix);
+                if let Ok(entries) = fs::read_dir(&base) {
+                    for entry in entries.flatten() {
+                        let dir = entry.path();
+                        if dir.join("Cargo.toml").is_file() {
+                            member_dirs.push(dir);
+                        }
+                    }
+                }
+            } else {
+                member_dirs.push(repo_root.join(member));
+            }
+        }
+    }
+
+    texts.push(root_text);
+    for dir in &member_dirs {
+        if let Ok(text) = fs::read_to_string(dir.join("Cargo.toml")) {
+            texts.push(text);
+        }
+    }
+
+    let mut offenders: Vec<DevDependency> = Vec::new();
+    for text in &texts {
+        for offender in scan_manifest_dev_deps(text) {
+            if !offenders.contains(&offender) {
+                offenders.push(offender);
+            }
+        }
+    }
+    if offenders.is_empty() {
+        return Ok(());
+    }
+
+    // Grafo interno entre os pacotes disponíveis + ofensores externos (folhas).
+    let mut graph: Vec<(String, Vec<String>)> = Vec::new();
+    for text in &texts {
+        if let Some(name) = manifest_package_name(text) {
+            graph.push((name, manifest_internal_deps(text)));
+        }
+    }
+    for offender in &offenders {
+        if !graph.iter().any(|(n, _)| n == &offender.name) {
+            graph.push((offender.name.clone(), Vec::new()));
+        }
+    }
+    let offender_names: Vec<String> = offenders.iter().map(|o| o.name.clone()).collect();
+    let order: Vec<String> = stabilization_order(&graph)
+        .into_iter()
+        .filter(|n| offender_names.contains(n))
+        .collect();
+
+    let mut msg = String::from(
+        "ERR_RELEASE_DEV_DEPENDENCY: release estável recusada — dependência(s) interna(s) em versão prerelease (registro gambi):\n",
+    );
+    for offender in &offenders {
+        msg.push_str(&format!(
+            "  - {} (requisito \"{}\") declarada por {}\n",
+            offender.name, offender.version_req, offender.declared_by
+        ));
+    }
+    msg.push_str(&format!(
+        "Ordem topológica sugerida de estabilização: {}.\nEstabilize cada dependência antes (release estável dela), atualize o requisito para a versão estável e só então repita o release. Spec: docs/spec-211-guarda-release-dependencia-dev.md",
+        order.join(" -> ")
+    ));
+    Err(msg)
+}
+
 /// Extrai mensagens de commits convencionais no range especificado
 pub fn fetch_commits_in_range(
     repo_root: &Path,
@@ -214,6 +464,10 @@ pub fn execute_release_tag(
     repo_root: &Path,
     options: &ReleaseTagOptions,
 ) -> Result<String, String> {
+    // 0. Guarda do cccp#211 (spec-211): app Rust com dependência interna em
+    // versão dev não sai como release estável. Antes de qualquer efeito.
+    guard_release_against_dev_deps(repo_root)?;
+
     // 1. Determinar versão limpa
     let clean_version = if let Some(ref v) = options.version {
         v.trim_start_matches('v').trim().to_string()

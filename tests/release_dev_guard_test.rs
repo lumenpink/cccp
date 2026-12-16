@@ -123,7 +123,10 @@ fn test_guard_refuses_dev_dep_with_order() {
     let dir = fixture("dev", &[("Cargo.toml", MANIFESTO_DEV)]);
     let err = guard_release_against_dev_deps(&dir).expect_err("dev deve ser recusado");
     assert!(err.contains("ERR_RELEASE_DEV_DEPENDENCY"), "erro: {err}");
-    assert!(err.contains("joaju"), "erro deve nomear a dependência: {err}");
+    assert!(
+        err.contains("joaju"),
+        "erro deve nomear a dependência: {err}"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 
@@ -173,7 +176,10 @@ joaju = { version = "0.4.0-dev.3", registry = "gambi" }
     );
     let err = guard_release_against_dev_deps(&dir).expect_err("membro com dev deve recusar");
     assert!(err.contains("joaju"), "erro: {err}");
-    assert!(err.contains("libdev"), "erro deve nomear quem declara: {err}");
+    assert!(
+        err.contains("libdev"),
+        "erro deve nomear quem declara: {err}"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 
