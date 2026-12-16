@@ -5,7 +5,7 @@ use cccp::cli::{self, Cli, Commands};
 use cccp::config;
 use cccp::cultural::{self, Theme};
 use clap::{CommandFactory, Parser};
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args = Cli::parse();
@@ -1360,106 +1360,17 @@ fn main() -> ExitCode {
             }
         }
         Some(Commands::Merge(merge_args)) => {
-            let repo = match cccp::git::GitRepo::open(args.dir.as_deref()) {
-                Ok(r) => r,
-                Err(e) => {
-                    eprintln!("{}: {}", theme.red_bold("Error"), e);
-                    return ExitCode::FAILURE;
-                }
-            };
-
-            // Inspect commits that the target branch would introduce
-            let branch_rev = format!("HEAD..{}", merge_args.branch);
-            let log_output = Command::new("git")
-                .args(["log", &branch_rev, "--pretty=format:%B---COMMIT-END---"])
-                .current_dir(&repo.root_dir)
-                .output();
-
-            let commits_text = match log_output {
-                Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).to_string(),
-                _ => {
-                    eprintln!(
-                        "{}: Branch '{}' does not exist or has no commit log relative to HEAD.",
-                        theme.red_bold("Merge Lock Rejected"),
-                        merge_args.branch
-                    );
-                    return ExitCode::FAILURE;
-                }
-            };
-
-            let closing_ids = cccp::hook_runner::extract_closes_ids(&commits_text);
-            if closing_ids.is_empty() && !merge_args.force {
-                eprintln!(
-                    "\n{}\n{}\nBranch '{}' does not contain any commit with canonical closing tag: '(closes #<id>)'.\n\n{}\n{}\n",
-                    theme.red_bold("★ GOSPLAN QUALITY CONTROL: MERGE LOCK REJECTED ★"),
-                    theme.gold_bold("«НИ ШАГУ НАЗАД!» — Order No. 227 (Strict DD-TDD Phase 9 Compliance)"),
-                    merge_args.branch,
-                    theme.cyan("Gosplan Directive: Every feature/fix branch MUST contain '(closes #<id>)' in its final commit before merge to main."),
-                    theme.dim("If this merge is intentional and administrative, rerun with --force.")
-                );
-                return ExitCode::FAILURE;
-            }
-
-            println!(
-                "{} Integrating branch '{}' (verified ticket closing tags: {:?})...",
-                theme.cyan("★ [GOSPLAN]"),
-                merge_args.branch,
-                closing_ids
+            // Trava do cccp#212 (spec-212): merge é ato exclusivo da forja.
+            // Sem tocar em estado nenhum — nem com --force.
+            eprintln!(
+                "{}: {}",
+                theme.red_bold("Merge Recusado"),
+                cccp::governance::merge_forge_only_error(&format!(
+                    "cccp merge {}",
+                    merge_args.branch
+                ))
             );
-
-            let mut git_merge = Command::new("git");
-            git_merge.arg("merge");
-            if let Some(ref msg) = merge_args.message {
-                git_merge.args(["-m", msg]);
-            }
-            git_merge.arg(&merge_args.branch);
-            git_merge.current_dir(&repo.root_dir);
-
-            match git_merge.status() {
-                Ok(st) if st.success() => {
-                    println!(
-                        "{} Branch '{}' merged successfully into current branch.",
-                        theme.green("✓"),
-                        merge_args.branch
-                    );
-                    // Automatically reconcile VERSION if diverged (e.g. parallel branches)
-                    if let Err(e) = cccp::hook_runner::reconcile_merge_version(&repo, &theme) {
-                        eprintln!(
-                            "  {} Notice: Could not reconcile VERSION after merge: {}",
-                            theme.yellow("!"),
-                            e
-                        );
-                    }
-                    // Automatically close tickets if not already closed by post-merge hook
-                    if !closing_ids.is_empty() {
-                        let comment =
-                            "Fechado automaticamente pelo merge no CCCP / GOST DD-TDD Fase 9.";
-                        let _ = cccp::tickets::close_tickets(
-                            &repo,
-                            &closing_ids,
-                            Some(comment),
-                            &theme,
-                        );
-                    }
-                    ExitCode::SUCCESS
-                }
-                Ok(st) => {
-                    eprintln!(
-                        "{}: git merge exited with code {}",
-                        theme.red_bold("Error"),
-                        st.code().unwrap_or(1)
-                    );
-                    ExitCode::FAILURE
-                }
-                Err(e) => {
-                    eprintln!(
-                        "{}: Failed to invoke git merge: {}",
-                        theme.red_bold("Error"),
-                        e
-                    );
-                    ExitCode::FAILURE
-                }
-            }
+            ExitCode::FAILURE
         }
         Some(Commands::Profile(cmd)) => {
             let root_dir = match cccp::git::GitRepo::open(args.dir.as_deref()) {

@@ -73,7 +73,12 @@ fn fixture(name: &str) -> PathBuf {
     git(&dir, &["checkout", "main"]);
 
     git(&dir, &["checkout", "-b", "inbox/pr-1"]);
-    commit_file(&dir, "contrib.txt", "contrib\n", "feat: contribuicao externa");
+    commit_file(
+        &dir,
+        "contrib.txt",
+        "contrib\n",
+        "feat: contribuicao externa",
+    );
     git(&dir, &["checkout", "main"]);
 
     git(&dir, &["checkout", "-b", "epic/teste"]);
