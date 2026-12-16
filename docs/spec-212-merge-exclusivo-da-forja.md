@@ -50,3 +50,14 @@ merge, sem commit).
   main**.
 - `start`/`commit`/push de branch/`close`/`tag` seguem funcionando.
 - Commit direto na main da exceção segue permitido.
+
+## Validação — fase 7 (mutação manual do diff)
+
+Mutantes aplicados sobre a trava, todos mortos pela suíte
+(`merge_forge_only_test`):
+
+1. Código do erro trocado (`ERR_MERGE_FORGE_ONLY` → outro): morto.
+2. Trava do `inbox accept` conferindo `master` em vez de `main`: morto
+   (o accept voltaria a integrar na main).
+3. `epic finish` liberado (`Ok` direto): morto.
+4. `cccp merge` recusando a mensagem mas saindo com código 0: morto.
