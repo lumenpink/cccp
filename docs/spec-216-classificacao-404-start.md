@@ -81,6 +81,17 @@ monta URL `https://` da forja e não há servidor local no harness; ele é
 morto pela **demonstração viva** contra a Gambi (critério de aceite 1),
 executada na validação do ciclo.
 
+## Hygiene (fase 8)
+
+- `cargo fmt --check` limpo; `cargo clippy --all-targets -- -D warnings`
+  limpo; `cccp hygiene` verde; `./combine.sh` sai 0.
+- Suíte completa: único vermelho é o conjunto pré-existente de
+  `tests/act_test.rs` (8 falhas de act/Docker nesta VM), conferido
+  teste a teste **idêntico** entre a main limpa (`f30c029`) e a branch
+  do ciclo — sem regressão. Uma divergência transitória
+  (`test_act_ci_gate_bypass_directive`) ocorreu sob pressão do tmpfs de
+  `/tmp` e passou 3/3 isolada e na reexecução com `/tmp` limpo.
+
 ## Critério de aceite (do ticket)
 
 - Contra a Gambi, ticket inexistente produz `ERR_START_TICKET_NOT_FOUND`
