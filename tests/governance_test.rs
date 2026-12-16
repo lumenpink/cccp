@@ -97,16 +97,21 @@ fn test_epic_lifecycle_start_list_finish() {
         .status()
         .unwrap();
 
-    // 3. Finish epic
+    // 3. Finish epic — cccp#212: integrar a branch épica é merge, ato
+    // exclusivo da forja. O finish recusa sem trocar de branch.
     let res_finish = cmd_epic_finish(&repo_after_start, "rewrite-engine", &theme);
+    let err_finish = res_finish.expect_err("epic finish must be refused (forge-only merge)");
     assert!(
-        res_finish.is_ok(),
-        "epic finish must succeed: {:?}",
-        res_finish.err()
+        err_finish.contains("ERR_MERGE_FORGE_ONLY"),
+        "erro deve ser o da trava da forja: {err_finish}"
     );
 
     let repo_final = GitRepo::open(Some(p)).unwrap();
-    assert_eq!(repo_final.branch.as_deref(), Some("main"));
+    assert_eq!(
+        repo_final.branch.as_deref(),
+        Some("epic/rewrite-engine"),
+        "a branch ativa não pode mudar na recusa"
+    );
     assert!(p.join("feature.txt").exists());
 }
 
@@ -178,11 +183,27 @@ fn test_inbox_quarantine_list_review_accept() {
     let review_info = cmd_inbox_review(&repo, "pr-42", &theme).expect("review inbox");
     assert!(review_info.contains("community external contribution"));
 
-    // 3. Accept inbox item into main
-    let res_accept = cmd_inbox_accept(&repo, "pr-42", &theme);
+    // 3. Accept inbox item — cccp#212: aceitar DIRETAMENTE na main é merge,
+    // ato exclusivo da forja. Na main, recusa sem integrar nada.
+    let res_accept_main = cmd_inbox_accept(&repo, "pr-42", &theme);
+    let err_accept = res_accept_main.expect_err("accept on main must be refused");
+    assert!(
+        err_accept.contains("ERR_MERGE_FORGE_ONLY"),
+        "erro deve ser o da trava da forja: {err_accept}"
+    );
+    assert!(!p.join("external_patch.txt").exists());
+
+    // Numa branch de trabalho, o accept segue o fluxo local normal.
+    Command::new("git")
+        .args(["checkout", "-b", "feat/revisao-pr-42"])
+        .current_dir(p)
+        .status()
+        .unwrap();
+    let repo_work = GitRepo::open(Some(p)).unwrap();
+    let res_accept = cmd_inbox_accept(&repo_work, "pr-42", &theme);
     assert!(
         res_accept.is_ok(),
-        "accept inbox must succeed: {:?}",
+        "accept inbox on a work branch must succeed: {:?}",
         res_accept.err()
     );
 

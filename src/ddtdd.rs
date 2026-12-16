@@ -1429,7 +1429,9 @@ pub fn handle_commit(cz: &CommitArgs, dir: Option<&Path>, theme: &Theme) -> Opti
                 DdtddPhase::Ph6 => "Fase 7 (Mutation Test) com 'cccp mutate'",
                 DdtddPhase::Ph7 => "Fase 8 (Quality Gate) com 'cccp hygiene'",
                 DdtddPhase::Ph8 => "Fase 9 (Close) com 'cccp close \"<resumo>\"'",
-                DdtddPhase::Ph9 => "Integração via 'cccp merge'",
+                DdtddPhase::Ph9 => {
+                    "Integração via pull request na forja (merge exclusivo da forja)"
+                }
             };
             println!("✓ Commit registrado com sucesso!");
             println!("  Próxima fase sugerida: {}", theme.cyan(next));
@@ -1519,8 +1521,8 @@ pub fn handle_close(args: &CloseArgs, dir: Option<&Path>, theme: &Theme) -> Exit
         Ok(0) => {
             println!("✓ Ticket #{} concluído com sucesso na branch!", ticket_id);
             println!(
-                "  Execute '{}' a partir da base para integrar e postar o Laudo no Forge.",
-                theme.cyan(&format!("cccp merge {}", branch))
+                "  Faça o push da branch '{}' e integre pelo pull request na forja — merge é ato exclusivo da forja (cccp#212).",
+                theme.cyan(&branch)
             );
             ExitCode::SUCCESS
         }

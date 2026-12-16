@@ -98,58 +98,40 @@ pub fn cmd_epic_list(repo: &GitRepo, theme: &Theme) -> Result<Vec<String>, Strin
     Ok(epics)
 }
 
-/// Finishes a persistent epic integration branch and integrates it into base
-pub fn cmd_epic_finish(repo: &GitRepo, slug: &str, theme: &Theme) -> Result<(), String> {
-    let clean_slug = slug.trim();
-    let branch_name = if clean_slug.starts_with("epic/") {
-        clean_slug.to_string()
-    } else {
-        format!("epic/{}", clean_slug)
-    };
+/// Erro único da trava de merge (ticket #212 — spec-212): merge é ato
+/// exclusivo da forja (GOST §5.1 cl. 10). Nenhum caminho recusado por esta
+/// trava altera estado.
+pub fn merge_forge_only_error(context: &str) -> String {
+    format!(
+        "ERR_MERGE_FORGE_ONLY: merge é ato exclusivo da forja (GOST §5.1 cl. 10) — '{context}' foi recusado sem alterar estado. \
+         Abra ou revise o pull request e faça o merge pelo botão ou pela API da Forgejo: só assim o estado do PR, os portões de CI e os webhooks permanecem coerentes. \
+         Spec: docs/spec-212-merge-exclusivo-da-forja.md"
+    )
+}
 
-    // Check clean working tree
-    let status_out = Command::new("git")
-        .args(["status", "--porcelain"])
+/// Branch ativa do repositório (None em HEAD destacado ou erro de git).
+fn current_branch_name(repo: &GitRepo) -> Option<String> {
+    let out = Command::new("git")
+        .args(["branch", "--show-current"])
         .current_dir(&repo.root_dir)
         .output()
-        .map_err(|e| format!("Falha ao verificar status: {}", e))?;
-
-    if !status_out.stdout.is_empty() {
-        return Err("Working tree possui modificações pendentes. Salve ou descarte as alterações antes de finalizar o épico.".to_string());
+        .ok()?;
+    let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if name.is_empty() {
+        None
+    } else {
+        Some(name)
     }
+}
 
-    // Checkout base branch (main)
-    let checkout = Command::new("git")
-        .args(["checkout", "main"])
-        .current_dir(&repo.root_dir)
-        .status()
-        .map_err(|e| format!("Falha ao alternar para branch main: {}", e))?;
-
-    if !checkout.success() {
-        return Err("Falha ao alternar para a branch 'main'".to_string());
-    }
-
-    // Merge epic branch
-    let merge = Command::new("git")
-        .args(["merge", &branch_name])
-        .current_dir(&repo.root_dir)
-        .status()
-        .map_err(|e| format!("Falha ao mesclar branch épica: {}", e))?;
-
-    if !merge.success() {
-        return Err(format!(
-            "Falha ao mesclar branch épica '{}' na main",
-            branch_name
-        ));
-    }
-
-    println!(
-        "{} Épico '{}' finalizado e integrado à main com sucesso.",
-        theme.green("✓ [GOSPLAN]"),
-        branch_name
-    );
-
-    Ok(())
+/// Finishes a persistent epic integration branch and integrates it into base
+pub fn cmd_epic_finish(_repo: &GitRepo, slug: &str, _theme: &Theme) -> Result<(), String> {
+    let clean_slug = slug.trim();
+    // Trava do cccp#212 (spec-212): integrar a branch épica na main é
+    // merge, e merge é ato exclusivo da forja. Recusa sem tocar em estado.
+    Err(merge_forge_only_error(&format!(
+        "cccp epic finish {clean_slug}"
+    )))
 }
 
 /// Lists all branches quarantined under refs/heads/inbox/* or pr/*
@@ -237,6 +219,13 @@ pub fn cmd_inbox_accept(repo: &GitRepo, id: &str, theme: &Theme) -> Result<(), S
     } else {
         format!("inbox/{}", clean_id)
     };
+
+    // 0. Trava do cccp#212 (spec-212): aceitar contribuição DIRETAMENTE na
+    // main é merge — ato exclusivo da forja. Fora da main, integrar a
+    // quarentena numa branch de trabalho segue como fluxo local.
+    if current_branch_name(repo).as_deref() == Some("main") {
+        return Err(merge_forge_only_error("cccp inbox accept na main"));
+    }
 
     // 1. Enforce GOST-25: Ensure mirrors have pushurl = no_push
     enforce_mirror_pushurl_safety(repo)?;
