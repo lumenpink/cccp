@@ -205,6 +205,8 @@ struct RecordedCall {
     package_name: String,
     rewritten: bool,
     workdir: PathBuf,
+    copied_manifest: Option<String>,
+    copy_had_target: bool,
 }
 
 fn fixture_crate(tag: &str, manifest: &str) -> PathBuf {
@@ -229,11 +231,17 @@ fn execute_runs_gambi_first_then_crates_io_on_the_copy() {
     let mut calls: Vec<RecordedCall> = Vec::new();
     let log = {
         let mut runner = |step: &cccp::release::PublishStep, workdir: &Path| {
+            // Captura o estado da cópia durante a chamada: o executor
+            // remove a cópia do artefato ao fim do passo.
+            let is_copy = workdir != dir.as_path();
             calls.push(RecordedCall {
                 registry: step.registry,
                 package_name: step.package_name.clone(),
                 rewritten: matches!(step.manifest, PublishManifest::Rewritten(_)),
                 workdir: workdir.to_path_buf(),
+                copied_manifest: is_copy
+                    .then(|| std::fs::read_to_string(workdir.join("Cargo.toml")).unwrap()),
+                copy_had_target: is_copy && workdir.join("target").exists(),
             });
             Ok(format!("publicado {}", step.package_name))
         };
@@ -251,9 +259,12 @@ fn execute_runs_gambi_first_then_crates_io_on_the_copy() {
     );
     assert!(calls[1].rewritten);
     // A cópia carrega o manifesto reescrito e não carrega target/.
-    let copied = std::fs::read_to_string(calls[1].workdir.join("Cargo.toml")).unwrap();
+    let copied = calls[1]
+        .copied_manifest
+        .as_deref()
+        .expect("a cópia foi capturada durante o passo do crates.io");
     assert!(copied.contains("name = \"gost-ferramenta\""));
-    assert!(!calls[1].workdir.join("target").exists());
+    assert!(!calls[1].copy_had_target);
 
     // Os registros são nomeados explicitamente no log.
     let joined = log.join("\n");
