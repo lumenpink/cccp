@@ -62,6 +62,25 @@ Duas camadas, na ordem:
   `ERR_START_TICKET_NOT_FOUND` sem estado parcial, e host inalcançável
   produz `ERR_START_FORGE_UNREACHABLE`.
 
+## Mutação (fase 7)
+
+Mutantes aplicados à mão sobre `is_not_found_error` (o `cargo-mutants`
+não está instalado nesta VM; padrão da casa desde o #207), todos mortos
+pela suíte `tests/start_contract_test.rs`:
+
+| Mutante | Morto por |
+|---|---|
+| M1 — remove o ramo `http status: 404` | os 2 testes do formato ureq |
+| M2 — `http status: 404` → `http status: 500` | os 2 do formato ureq + os 2 guardas de 5xx |
+| M3 — `\|\|` → `&&` entre os dois formatos | testes dos formatos canônico e ureq (4) |
+| M4 — retorna `true` sempre | guardas negativos e classificação de transporte (4) |
+
+O mutante do braço de transporte (`StatusCode(404)` → outro código em
+`fetch_single_issue`) não é alcançável por teste de unidade — a função
+monta URL `https://` da forja e não há servidor local no harness; ele é
+morto pela **demonstração viva** contra a Gambi (critério de aceite 1),
+executada na validação do ciclo.
+
 ## Critério de aceite (do ticket)
 
 - Contra a Gambi, ticket inexistente produz `ERR_START_TICKET_NOT_FOUND`
