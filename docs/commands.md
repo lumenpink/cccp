@@ -31,6 +31,7 @@ cccp lint HEAD~5..HEAD
 
 ### `cccp tag [<version>]`
 Calculates next SemVer based on commit signals, finalizes changelog, and creates an annotated Git tag.
+Guard (cccp#211, `docs/spec-211-guarda-release-dependencia-dev.md`): before any side effect, a Rust app whose internal dependencies (registry `gambi`) include a prerelease version is refused with `ERR_RELEASE_DEV_DEPENDENCY`, naming the dependency and the suggested topological stabilization order — stabilize the dependency first, then release the app.
 
 ### `cccp push [<args>...]`
 Runs standard `git push`, triggers the `pre-push` verification, and automatically launches the configured post-push lifecycle.
