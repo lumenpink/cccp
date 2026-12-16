@@ -122,7 +122,10 @@ fn stable_plan_publishes_to_gambi_and_crates_io_with_public_name() {
                 text
             );
         }
-        other => panic!("passo do crates.io deve carregar o manifesto reescrito: {:?}", other),
+        other => panic!(
+            "passo do crates.io deve carregar o manifesto reescrito: {:?}",
+            other
+        ),
     }
 }
 
@@ -175,10 +178,7 @@ fn rewrite_swaps_name_strips_registry_and_keeps_binary() {
     let rewritten = rewrite_manifest_for_crates_io(PUBLIC_MANIFEST, "gost-ferramenta")
         .expect("reescrita do manifesto");
     let value: toml::Value = rewritten.parse().expect("a cópia continua TOML válido");
-    assert_eq!(
-        value["package"]["name"].as_str(),
-        Some("gost-ferramenta")
-    );
+    assert_eq!(value["package"]["name"].as_str(), Some("gost-ferramenta"));
     assert_eq!(
         value["package"]["version"].as_str(),
         Some("1.2.0"),
@@ -250,9 +250,11 @@ fn execute_runs_gambi_first_then_crates_io_on_the_copy() {
 
     assert_eq!(calls.len(), 2);
     assert_eq!(calls[0].registry, PublishRegistry::Gambi);
+    assert_eq!(calls[0].package_name, "ferramenta");
     assert_eq!(calls[0].workdir, dir, "passo da Gambi roda no repo");
     assert!(!calls[0].rewritten);
     assert_eq!(calls[1].registry, PublishRegistry::CratesIo);
+    assert_eq!(calls[1].package_name, "gost-ferramenta");
     assert_ne!(
         calls[1].workdir, dir,
         "passo do crates.io roda na cópia do artefato"

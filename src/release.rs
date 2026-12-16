@@ -333,9 +333,7 @@ pub struct DualPublishDeclaration {
 
 /// Lê a declaração de publicação dupla de um manifesto. `public-name`
 /// junto de `internal = true` é declaração conflitante e falha rápido.
-pub fn manifest_dual_publish_declaration(
-    text: &str,
-) -> Result<DualPublishDeclaration, String> {
+pub fn manifest_dual_publish_declaration(text: &str) -> Result<DualPublishDeclaration, String> {
     let Some(value) = parse_manifest(text) else {
         return Ok(DualPublishDeclaration::default());
     };
@@ -383,12 +381,10 @@ pub fn manifest_package_version(text: &str) -> Option<String> {
 /// dependência. Preserva `[[bin]]` e todo o resto — renomear é só o
 /// pacote (gost#64). A reescrita nunca toca o arquivo da main: ela é o
 /// conteúdo da cópia do artefato de release.
-pub fn rewrite_manifest_for_crates_io(
-    text: &str,
-    public_name: &str,
-) -> Result<String, String> {
-    let mut value = parse_manifest(text)
-        .ok_or_else(|| "ERR_DUAL_PUBLISH_MANIFEST_INVALID: Cargo.toml não é TOML válido".to_string())?;
+pub fn rewrite_manifest_for_crates_io(text: &str, public_name: &str) -> Result<String, String> {
+    let mut value = parse_manifest(text).ok_or_else(|| {
+        "ERR_DUAL_PUBLISH_MANIFEST_INVALID: Cargo.toml não é TOML válido".to_string()
+    })?;
     let package = value
         .get_mut("package")
         .and_then(|p| p.as_table_mut())
@@ -403,10 +399,7 @@ pub fn rewrite_manifest_for_crates_io(
     fn strip_gambi_registry(value: &mut toml::Value) {
         match value {
             toml::Value::Table(table) => {
-                let is_gambi = table
-                    .get("registry")
-                    .and_then(|r| r.as_str())
-                    == Some("gambi");
+                let is_gambi = table.get("registry").and_then(|r| r.as_str()) == Some("gambi");
                 if is_gambi {
                     table.remove("registry");
                 }
@@ -440,8 +433,9 @@ pub fn rewrite_manifest_for_crates_io(
         }
     }
 
-    toml::to_string(&value)
-        .map_err(|e| format!("ERR_DUAL_PUBLISH_MANIFEST_INVALID: falha ao serializar a cópia do manifesto: {e}"))
+    toml::to_string(&value).map_err(|e| {
+        format!("ERR_DUAL_PUBLISH_MANIFEST_INVALID: falha ao serializar a cópia do manifesto: {e}")
+    })
 }
 
 /// Monta o plano de publicação dupla de um manifesto, sem I/O.
@@ -507,8 +501,12 @@ pub fn materialize_publish_copy(root: &Path, manifest_text: &str) -> Result<Path
     fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
         fs::create_dir_all(dst)
             .map_err(|e| format!("Falha ao criar cópia do artefato em {}: {e}", dst.display()))?;
-        let entries = fs::read_dir(src)
-            .map_err(|e| format!("Falha ao ler {} para a cópia do artefato: {e}", src.display()))?;
+        let entries = fs::read_dir(src).map_err(|e| {
+            format!(
+                "Falha ao ler {} para a cópia do artefato: {e}",
+                src.display()
+            )
+        })?;
         for entry in entries.flatten() {
             let name = entry.file_name();
             if name == ".git" || name == "target" {
@@ -520,16 +518,18 @@ pub fn materialize_publish_copy(root: &Path, manifest_text: &str) -> Result<Path
                 copy_recursive(&entry.path(), &target)?;
             } else if file_type.is_file() {
                 fs::copy(entry.path(), &target).map_err(|e| {
-                    format!("Falha ao copiar {} para a cópia do artefato: {e}", entry.path().display())
+                    format!(
+                        "Falha ao copiar {} para a cópia do artefato: {e}",
+                        entry.path().display()
+                    )
                 })?;
             }
         }
         Ok(())
     }
     copy_recursive(root, &dest)?;
-    fs::write(dest.join("Cargo.toml"), manifest_text).map_err(|e| {
-        format!("Falha ao gravar o manifesto reescrito na cópia do artefato: {e}")
-    })?;
+    fs::write(dest.join("Cargo.toml"), manifest_text)
+        .map_err(|e| format!("Falha ao gravar o manifesto reescrito na cópia do artefato: {e}"))?;
     Ok(dest)
 }
 
