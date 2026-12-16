@@ -296,6 +296,78 @@ fn execute_dev_plan_never_touches_crates_io() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// ---------- Fase 7: mutantes e fronteiras ----------
+
+#[test]
+fn plan_without_package_name_is_a_named_error() {
+    let err = plan_dual_publish("[dependencies]\n", PublishChannel::Dev)
+        .expect_err("manifesto sem [package] name não gera plano");
+    assert!(
+        err.contains("ERR_DUAL_PUBLISH_MANIFEST_INVALID"),
+        "erro nomeado esperado: {}",
+        err
+    );
+}
+
+#[test]
+fn rewrite_of_invalid_toml_is_a_named_error() {
+    let err = rewrite_manifest_for_crates_io("isto não é [toml", "gost-x")
+        .expect_err("TOML inválido não é reescrito");
+    assert!(
+        err.contains("ERR_DUAL_PUBLISH_MANIFEST_INVALID"),
+        "erro nomeado esperado: {}",
+        err
+    );
+}
+
+#[test]
+fn internal_false_with_public_name_is_public_not_conflict() {
+    let manifest = "\n[package]\nname = \"ferramenta\"\nversion = \"2.0.0\"\n\n[package.metadata.cccp]\npublic-name = \"gost-ferramenta\"\ninternal = false\n";
+    let steps = plan_dual_publish(manifest, PublishChannel::Stable)
+        .expect("internal = false explícito não conflita com public-name");
+    assert_eq!(steps.len(), 2);
+    assert_eq!(steps[1].registry, PublishRegistry::CratesIo);
+}
+
+#[test]
+fn stable_plan_rejects_build_metadata_version() {
+    let err = plan_dual_publish(&dev_manifest("1.3.0+build.7"), PublishChannel::Stable)
+        .expect_err("metadado de build não entra no canal estável");
+    assert!(
+        err.contains("ERR_DUAL_PUBLISH_PRERELEASE_IN_STABLE"),
+        "erro nomeado esperado: {}",
+        err
+    );
+}
+
+#[test]
+fn rewrite_preserves_foreign_registry_entries() {
+    let manifest = "\n[package]\nname = \"ferramenta\"\nversion = \"1.0.0\"\n\n[dependencies]\nexterna = { version = \"1.0\", registry = \"outro-registro\" }\ninterna = { version = \"0.1\", registry = \"gambi\" }\n";
+    let rewritten = rewrite_manifest_for_crates_io(manifest, "gost-ferramenta")
+        .expect("reescrita com registro estrangeiro");
+    let value: toml::Value = rewritten.parse().expect("TOML válido");
+    assert_eq!(
+        value["dependencies"]["externa"]["registry"].as_str(),
+        Some("outro-registro"),
+        "só o registry gambi é removido da cópia"
+    );
+    assert!(value["dependencies"]["interna"].get("registry").is_none());
+}
+
+#[test]
+fn execute_empty_plan_is_an_empty_log() {
+    let dir = fixture_crate("execempty", PUBLIC_MANIFEST);
+    let mut calls = 0usize;
+    let mut runner = |_step: &cccp::release::PublishStep, _workdir: &Path| {
+        calls += 1;
+        Ok("nunca".to_string())
+    };
+    let log = execute_publish_plan(&dir, &[], &mut runner).expect("plano vazio executa");
+    assert!(log.is_empty());
+    assert_eq!(calls, 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn execute_propagates_runner_failure_naming_the_registry() {
     let dir = fixture_crate("execfail", PUBLIC_MANIFEST);
