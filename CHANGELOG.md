@@ -8,6 +8,9 @@
 
 ## [Unreleased]
 
+### Features
+- **release:** publicação dupla no `cccp tag --publish` — plano por canal (dev só no registro Cargo da Gambi; estável na Gambi e, para crate declarada pública, no crates.io com nome público e manifesto reescrito só na cópia do artefato), sem canal beta (closes #210 - ph9)
+
 ### Bug Fixes
 - **forge:** confiar na CA da plataforma (platform-verifier) e usar Authorization Bearer nas forjas (closes #205)
 - **test:** suportar detached HEAD em `git_test` e sincronizar `ENV_LOCK` em `updater_channel_test` (closes #204)

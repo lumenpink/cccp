@@ -32,6 +32,7 @@ cccp lint HEAD~5..HEAD
 ### `cccp tag [<version>]`
 Calculates next SemVer based on commit signals, finalizes changelog, and creates an annotated Git tag.
 Guard (cccp#211, `docs/spec-211-guarda-release-dependencia-dev.md`): before any side effect, a Rust app whose internal dependencies (registry `gambi`) include a prerelease version is refused with `ERR_RELEASE_DEV_DEPENDENCY`, naming the dependency and the suggested topological stabilization order — stabilize the dependency first, then release the app.
+Dual publishing (cccp#210, `docs/spec-210-publicacao-dupla-release.md`): with `--publish`, once the tag is sealed the release is published following the Stable-channel plan — always to the Gambi Cargo registry under the internal name, and also to crates.io under the public name declared in `[package.metadata.cccp] public-name`, using a manifest rewritten only in the release artifact copy (the manifest on `main` is never rewritten). Crates declared `internal = true`, or without any declaration, never reach crates.io; there is no beta channel — prereleases live only in the Gambi registry as the automatic dev versions.
 
 ### `cccp push [<args>...]`
 Runs standard `git push`, triggers the `pre-push` verification, and automatically launches the configured post-push lifecycle.

@@ -66,6 +66,7 @@ fn test_execute_release_tag_end_to_end() {
         message: None,
         no_v: false,
         sign: false,
+        publish: false,
     };
 
     let result = execute_release_tag(repo_dir, &options);
@@ -235,6 +236,7 @@ fn test_execute_release_tag_with_active_pre_commit_hook_preserves_clean_version(
         message: None,
         no_v: false,
         sign: false,
+        publish: false,
     };
 
     let result = execute_release_tag(repo_dir, &options);

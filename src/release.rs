@@ -14,6 +14,9 @@ pub struct ReleaseTagOptions {
     pub message: Option<String>,
     pub no_v: bool,
     pub sign: bool,
+    /// Publicação dupla pós-tag (ticket #210): selada a tag, publica a
+    /// release nos registros conforme o plano do canal Stable.
+    pub publish: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -271,6 +274,342 @@ pub fn guard_release_against_dev_deps(repo_root: &Path) -> Result<(), String> {
         order.join(" -> ")
     ));
     Err(msg)
+}
+
+// ============================================================================
+// Publicação dupla no release (ticket #210 — spec-210)
+// ============================================================================
+
+/// Canal de publicação. Binário por decisão (gost#63, emenda 15059):
+/// não existe canal beta — prerelease é só a dev automática, e ela vive
+/// só no registro da casa.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublishChannel {
+    Dev,
+    Stable,
+}
+
+/// Registro de destino de um passo de publicação. O registro é sempre
+/// nomeado explicitamente (SPEC §10.6: "publicar" sem registro nomeado
+/// é frase incompleta).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublishRegistry {
+    Gambi,
+    CratesIo,
+}
+
+impl std::fmt::Display for PublishRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PublishRegistry::Gambi => write!(f, "registro Cargo da Gambi (gambi)"),
+            PublishRegistry::CratesIo => write!(f, "crates.io"),
+        }
+    }
+}
+
+/// Manifesto que um passo de publicação usa: o original do repo ou a
+/// reescrita para o crates.io, que vive só na cópia do artefato
+/// (emenda 14989: nenhum manifesto reescrito pousa na main).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PublishManifest {
+    Original,
+    Rewritten(String),
+}
+
+/// Um passo do plano de publicação dupla.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublishStep {
+    pub registry: PublishRegistry,
+    pub package_name: String,
+    pub manifest: PublishManifest,
+}
+
+/// Declaração de publicação dupla lida de `[package.metadata.cccp]`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DualPublishDeclaration {
+    pub public_name: Option<String>,
+    pub internal: bool,
+}
+
+/// Lê a declaração de publicação dupla de um manifesto. `public-name`
+/// junto de `internal = true` é declaração conflitante e falha rápido.
+pub fn manifest_dual_publish_declaration(text: &str) -> Result<DualPublishDeclaration, String> {
+    let Some(value) = parse_manifest(text) else {
+        return Ok(DualPublishDeclaration::default());
+    };
+    let metadata = value
+        .get("package")
+        .and_then(|p| p.get("metadata"))
+        .and_then(|m| m.get("cccp"));
+    let Some(metadata) = metadata else {
+        return Ok(DualPublishDeclaration::default());
+    };
+    let public_name = metadata
+        .get("public-name")
+        .and_then(|n| n.as_str())
+        .map(|s| s.to_string());
+    let internal = metadata
+        .get("internal")
+        .and_then(|i| i.as_bool())
+        .unwrap_or(false);
+    if internal && public_name.is_some() {
+        return Err(
+            "ERR_DUAL_PUBLISH_CONFLICTING_DECLARATION: o manifesto declara `public-name` e \
+             `internal = true` ao mesmo tempo em [package.metadata.cccp] — uma crate interna \
+             não tem nome público; remova uma das duas declarações."
+                .to_string(),
+        );
+    }
+    Ok(DualPublishDeclaration {
+        public_name,
+        internal,
+    })
+}
+
+/// Versão do pacote de um manifesto (`[package] version`).
+pub fn manifest_package_version(text: &str) -> Option<String> {
+    let value = parse_manifest(text)?;
+    value
+        .get("package")
+        .and_then(|p| p.get("version"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+}
+
+/// Reescreve o manifesto para o crates.io: troca `package.name` pelo
+/// nome público e remove `registry = "gambi"` das tabelas de
+/// dependência. Preserva `[[bin]]` e todo o resto — renomear é só o
+/// pacote (gost#64). A reescrita nunca toca o arquivo da main: ela é o
+/// conteúdo da cópia do artefato de release.
+pub fn rewrite_manifest_for_crates_io(text: &str, public_name: &str) -> Result<String, String> {
+    let mut value = parse_manifest(text).ok_or_else(|| {
+        "ERR_DUAL_PUBLISH_MANIFEST_INVALID: Cargo.toml não é TOML válido".to_string()
+    })?;
+    let package = value
+        .get_mut("package")
+        .and_then(|p| p.as_table_mut())
+        .ok_or_else(|| {
+            "ERR_DUAL_PUBLISH_MANIFEST_INVALID: manifesto sem tabela [package]".to_string()
+        })?;
+    package.insert(
+        "name".to_string(),
+        toml::Value::String(public_name.to_string()),
+    );
+
+    fn strip_gambi_registry(value: &mut toml::Value) {
+        match value {
+            toml::Value::Table(table) => {
+                let is_gambi = table.get("registry").and_then(|r| r.as_str()) == Some("gambi");
+                if is_gambi {
+                    table.remove("registry");
+                }
+                for (_, v) in table.iter_mut() {
+                    strip_gambi_registry(v);
+                }
+            }
+            toml::Value::Array(items) => {
+                for v in items.iter_mut() {
+                    strip_gambi_registry(v);
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(root) = value.as_table_mut() {
+        for key in ["dependencies", "build-dependencies", "dev-dependencies"] {
+            if let Some(deps) = root.get_mut(key) {
+                strip_gambi_registry(deps);
+            }
+        }
+        if let Some(ws_deps) = root
+            .get_mut("workspace")
+            .and_then(|w| w.get_mut("dependencies"))
+        {
+            strip_gambi_registry(ws_deps);
+        }
+        // Tabelas por alvo: [target.'cfg(...)'.dependencies]
+        if let Some(target) = root.get_mut("target") {
+            strip_gambi_registry(target);
+        }
+    }
+
+    toml::to_string(&value).map_err(|e| {
+        format!("ERR_DUAL_PUBLISH_MANIFEST_INVALID: falha ao serializar a cópia do manifesto: {e}")
+    })
+}
+
+/// Monta o plano de publicação dupla de um manifesto, sem I/O.
+///
+/// - Dev: um passo só — Gambi, nome interno, manifesto original.
+/// - Stable: Gambi (nome interno) e, para crate pública, crates.io
+///   (nome público, manifesto reescrito). Versão pré-estável no canal
+///   Stable é recusada: o crates.io só recebe estável.
+pub fn plan_dual_publish(
+    manifest_text: &str,
+    channel: PublishChannel,
+) -> Result<Vec<PublishStep>, String> {
+    let internal_name = manifest_package_name(manifest_text).ok_or_else(|| {
+        "ERR_DUAL_PUBLISH_MANIFEST_INVALID: manifesto sem [package] name".to_string()
+    })?;
+    let declaration = manifest_dual_publish_declaration(manifest_text)?;
+
+    let gambi_step = PublishStep {
+        registry: PublishRegistry::Gambi,
+        package_name: internal_name,
+        manifest: PublishManifest::Original,
+    };
+
+    match channel {
+        PublishChannel::Dev => Ok(vec![gambi_step]),
+        PublishChannel::Stable => {
+            let version = manifest_package_version(manifest_text).unwrap_or_default();
+            if version.contains('-') || version.contains('+') {
+                return Err(format!(
+                    "ERR_DUAL_PUBLISH_PRERELEASE_IN_STABLE: a versão '{version}' é pré-estável \
+                     e não entra no canal estável — prerelease vive só no registro Cargo da \
+                     Gambi, como dev automática; o crates.io só recebe tag estável (gost#63)."
+                ));
+            }
+            let mut steps = vec![gambi_step];
+            if let Some(public_name) = declaration.public_name {
+                let rewritten = rewrite_manifest_for_crates_io(manifest_text, &public_name)?;
+                steps.push(PublishStep {
+                    registry: PublishRegistry::CratesIo,
+                    package_name: public_name,
+                    manifest: PublishManifest::Rewritten(rewritten),
+                });
+            }
+            Ok(steps)
+        }
+    }
+}
+
+/// Materializa a cópia do artefato de release: copia a árvore do crate
+/// (sem `.git` e sem `target`) para um diretório temporário e grava
+/// `manifest_text` como o `Cargo.toml` da cópia. O original não é
+/// tocado. Quem chama remove o diretório ao fim.
+pub fn materialize_publish_copy(root: &Path, manifest_text: &str) -> Result<PathBuf, String> {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dest = std::env::temp_dir().join(format!(
+        "cccp-dual-publish-{}-{}",
+        std::process::id(),
+        nonce
+    ));
+    fn copy_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+        fs::create_dir_all(dst)
+            .map_err(|e| format!("Falha ao criar cópia do artefato em {}: {e}", dst.display()))?;
+        let entries = fs::read_dir(src).map_err(|e| {
+            format!(
+                "Falha ao ler {} para a cópia do artefato: {e}",
+                src.display()
+            )
+        })?;
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if name == ".git" || name == "target" {
+                continue;
+            }
+            let target = dst.join(&name);
+            let file_type = entry.file_type().map_err(|e| e.to_string())?;
+            if file_type.is_dir() {
+                copy_recursive(&entry.path(), &target)?;
+            } else if file_type.is_file() {
+                fs::copy(entry.path(), &target).map_err(|e| {
+                    format!(
+                        "Falha ao copiar {} para a cópia do artefato: {e}",
+                        entry.path().display()
+                    )
+                })?;
+            }
+        }
+        Ok(())
+    }
+    copy_recursive(root, &dest)?;
+    fs::write(dest.join("Cargo.toml"), manifest_text)
+        .map_err(|e| format!("Falha ao gravar o manifesto reescrito na cópia do artefato: {e}"))?;
+    Ok(dest)
+}
+
+/// Executa um plano de publicação, passo a passo, nomeando o registro
+/// de cada passo no log retornado. O `runner` recebe o passo e o
+/// diretório de trabalho (o repo, no passo de manifesto original; a
+/// cópia do artefato, no passo reescrito) e devolve uma linha de
+/// resultado. Falha de um passo aborta a execução nomeando o registro.
+pub fn execute_publish_plan(
+    root: &Path,
+    steps: &[PublishStep],
+    runner: &mut dyn FnMut(&PublishStep, &Path) -> Result<String, String>,
+) -> Result<Vec<String>, String> {
+    let mut log = Vec::new();
+    for step in steps {
+        let outcome = match &step.manifest {
+            PublishManifest::Original => runner(step, root),
+            PublishManifest::Rewritten(text) => {
+                let copy = materialize_publish_copy(root, text)?;
+                let result = runner(step, &copy);
+                let _ = fs::remove_dir_all(&copy);
+                result
+            }
+        };
+        match outcome {
+            Ok(detail) => log.push(format!(
+                "{}: pacote {} publicado ({})",
+                step.registry, step.package_name, detail
+            )),
+            Err(e) => {
+                return Err(format!(
+                    "Falha ao publicar o pacote {} no {}: {}",
+                    step.package_name, step.registry, e
+                ))
+            }
+        }
+    }
+    Ok(log)
+}
+
+/// Executor de produção: `cargo publish` no diretório dado. Para a
+/// Gambi, `--registry gambi`; para o crates.io, o registro default do
+/// cargo. Credenciais são do ambiente (escrita em registro é ato
+/// credenciado, SPEC §10.7) — a ferramenta não as conhece.
+pub fn cargo_publish_runner(step: &PublishStep, workdir: &Path) -> Result<String, String> {
+    let mut cmd = Command::new("cargo");
+    cmd.arg("publish").current_dir(workdir);
+    if step.registry == PublishRegistry::Gambi {
+        cmd.args(["--registry", "gambi"]);
+    }
+    let output = cmd
+        .output()
+        .map_err(|e| format!("falha ao executar 'cargo publish': {e}"))?;
+    if output.status.success() {
+        Ok("cargo publish concluído".to_string())
+    } else {
+        Err(format!(
+            "cargo publish saiu com {}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
+}
+
+/// Publica a release selada nos registros, conforme o plano do canal
+/// Stable sobre o `Cargo.toml` do repo. Sem `Cargo.toml`, não há crate
+/// a publicar e o passo é registrado como pulado.
+pub fn publish_release_registries(repo_root: &Path) -> Result<Vec<String>, String> {
+    let manifest_path = repo_root.join("Cargo.toml");
+    if !manifest_path.is_file() {
+        return Ok(vec![
+            "Publicação dupla: repositório sem Cargo.toml — nenhum registro a publicar."
+                .to_string(),
+        ]);
+    }
+    let text = fs::read_to_string(&manifest_path)
+        .map_err(|e| format!("Falha ao ler {}: {e}", manifest_path.display()))?;
+    let steps = plan_dual_publish(&text, PublishChannel::Stable)?;
+    let mut runner = |step: &PublishStep, workdir: &Path| cargo_publish_runner(step, workdir);
+    execute_publish_plan(repo_root, &steps, &mut runner)
 }
 
 /// Extrai mensagens de commits convencionais no range especificado
@@ -611,6 +950,26 @@ pub fn execute_release_tag(
         .map_err(|e| format!("git tag failed: {e}"))?;
     if !tag_status.success() {
         return Err(format!("Falha ao criar git tag '{tag_name}'"));
+    }
+
+    // 6. Publicação dupla (ticket #210 — spec-210): com `--publish`, a
+    // tag selada é publicada nos registros do plano Stable. A tag já
+    // existe neste ponto; uma falha aqui é nomeada como falha de
+    // publicação pós-tag, nunca como falha da tag.
+    if options.publish {
+        match publish_release_registries(repo_root) {
+            Ok(lines) => {
+                for line in &lines {
+                    println!("✓ {line}");
+                }
+            }
+            Err(e) => {
+                return Err(format!(
+                    "A tag '{tag_name}' foi criada, mas a publicação dupla falhou: {e}. \
+                     Corrija a causa e repita só a publicação (a tag não precisa ser refeita)."
+                ));
+            }
+        }
     }
 
     Ok(tag_name)

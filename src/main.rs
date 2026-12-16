@@ -813,6 +813,7 @@ fn main() -> ExitCode {
                 message: tag.message.clone(),
                 no_v: tag.no_v,
                 sign: tag.sign,
+                publish: tag.publish,
             };
 
             match cccp::release::execute_release_tag(repo_root, &options) {

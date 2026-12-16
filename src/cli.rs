@@ -812,6 +812,12 @@ pub struct TagArgs {
     /// GPG or SSH sign the release tag
     #[arg(short = 's', long = "sign")]
     pub sign: bool,
+
+    /// After tagging, publish the release to the registries of the dual
+    /// publishing plan (Gambi registry always; crates.io only for crates
+    /// declared public in [package.metadata.cccp])
+    #[arg(long = "publish")]
+    pub publish: bool,
 }
 
 #[derive(Debug, Args)]
