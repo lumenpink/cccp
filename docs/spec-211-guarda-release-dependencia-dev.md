@@ -63,3 +63,14 @@ escrever `VERSION`, sincronizar manifestos, gerar CHANGELOG ou criar tag):
   e o release prossegue.
 - A recusa acontece antes de qualquer efeito colateral (sem tag, sem bump
   parcial, sem `VERSION` escrito).
+
+## Validação — fase 7 (mutação manual do diff)
+
+Mutantes aplicados sobre a guarda, todos mortos pela suíte
+(`release_dev_guard_test`):
+
+1. Detecção de prerelease procurando `+` em vez de `-`: morto.
+2. Registro conferido trocado (`gambi` → outro): morto (nada é detectado).
+3. Ordem topológica em pré-ordem (dependente antes da dependência): morto.
+4. Chamada da guarda removida do `execute_release_tag`: morto (a release
+   volta a produzir efeito antes da recusa).
