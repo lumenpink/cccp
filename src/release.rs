@@ -42,7 +42,7 @@ pub fn version_req_is_prerelease(req: &str) -> bool {
     for part in req.split(',') {
         let p = part
             .trim()
-            .trim_start_matches(|c: char| matches!(c, '>' | '<' | '=' | '^' | '~' | ' '));
+            .trim_start_matches(['>', '<', '=', '^', '~', ' ']);
         let token = p.split('+').next().unwrap_or("");
         if token.chars().next().is_some_and(|c| c.is_ascii_digit()) && token.contains('-') {
             return true;
