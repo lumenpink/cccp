@@ -884,8 +884,13 @@ pub fn validate_ticket_open(state: &str) -> Result<(), String> {
 }
 
 /// A mensagem de 404 da forja é a que classifica "ticket inexistente".
+/// Dois formatos: a mensagem canônica ("Issue #N not found on ...") e a
+/// mensagem real do transporte ureq 3 ("http status: 404"), que o `call()`
+/// produz ao errar para status não-2xx (ticket #216). 5xx e falhas de rede
+/// não casam nenhum dos dois e seguem como forja inalcançável.
 pub fn is_not_found_error(msg: &str) -> bool {
-    msg.to_ascii_lowercase().contains("not found")
+    let lower = msg.to_ascii_lowercase();
+    lower.contains("not found") || lower.contains("http status: 404")
 }
 
 /// Classifica a consulta do ticket na forja para o `cccp start`:

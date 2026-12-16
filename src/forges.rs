@@ -955,9 +955,16 @@ impl ForgeClient {
             }
         }
 
-        let mut resp = req
-            .call()
-            .map_err(|e| format!("HTTP request to {} failed: {}", api_url, e))?;
+        // ureq 3: o `call()` já erra para status não-2xx, então o 404 chega
+        // como Error::StatusCode(404) — normaliza aqui para a mensagem
+        // canônica de não-encontrado (ticket #216). Os demais erros seguem
+        // pela mensagem genérica de transporte.
+        let mut resp = req.call().map_err(|e| match e {
+            ureq::Error::StatusCode(404) => {
+                format!("Issue #{} not found on {}", issue_num, info.host)
+            }
+            e => format!("HTTP request to {} failed: {}", api_url, e),
+        })?;
         let status = resp.status();
         if status == 404 {
             return Err(format!("Issue #{} not found on {}", issue_num, info.host));
