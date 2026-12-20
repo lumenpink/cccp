@@ -113,6 +113,18 @@ mortos:
    `test_commit_aborts_when_version_advance_fails` (trava de índice do
    git) foi adicionado nesta fase para matá-lo.
 
+## Resultado (ph9)
+
+Implementado como desenhado: núcleo `advance_version_for_commit` +
+`VersionAdvance` em `src/hook_runner.rs`, consumido pelo hook (semântica
+consultiva preservada) e por `execute_commit` (falha aborta o commit).
+Suíte nova `tests/version_advance_commit_test.rs` com 5 testes cobrindo
+os quatro itens do aceite mais o caminho de falha. Mutação manual do
+diff: 4 mutantes, todos mortos. Higiene da fase 8 verde. Os vermelhos
+locais pré-existentes desta VM (act/Docker e o isolamento de hooks do
+ambiente) foram separados dos introduzidos por comparação com o pai; o
+veredito vinculante é a CI hermética da forja no PR deste ticket.
+
 ## Critério de aceite (do ticket)
 
 - Repo de teste sem hooks (ou `core.hooksPath=/dev/null`): `cccp commit`
