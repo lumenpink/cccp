@@ -1,13 +1,16 @@
-# Espelho de checks pro GitHub Actions.
-# Contrato: docs/spec-221-ci-espelho-github.md
-# Canonico (forja de casa): .forgejo/workflows/ci.yml — este arquivo
-# espelha SOMENTE o job de checks (`test`) de la. O job de publish/CD
-# pra Banca (com segredo da forja) nao roda aqui: publicacao continua
-# exclusiva do workflow canonico.
-name: "CI (checks)"
+# CI do cccp — arquivo único, roda só no GitHub Actions.
+# Contrato: docs/spec-234-adocao-molde-notify.md (ticket cccp#234)
+# Formato final (decisão da Lumen, 2026-12-20): TODA a CI roda no
+# GitHub — checks, build/publish e a fase final `notify` (molde do
+# gossnab#112). O workflow da forja (.forgejo/workflows/ci.yml) foi
+# removido: a CI não regrava nada na forja, quem recebe o manifesto,
+# decide e despacha a CD é o Gossnab (receptor do gossnab#111).
+name: "CI"
 
 on:
   push:
+    tags:
+      - 'v*'
     branches:
       - main
   pull_request:
@@ -33,17 +36,15 @@ jobs:
         with:
           fetch-depth: 0
 
-      # Passo so do espelho (contrato, ticket #221): em job de conteiner
-      # o safe.directory que o checkout registra vale so pra HOME
-      # temporaria dele; sem registrar de novo, o git do conteiner
-      # recusa o workspace por dubious ownership.
+      # Em job de conteiner o safe.directory que o checkout registra
+      # vale so pra HOME temporaria dele; sem registrar de novo, o git
+      # do conteiner recusa o workspace por dubious ownership.
       - name: "Registrar workspace como safe.directory"
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      # Passo adaptado do canonico (ticket #221): em job de conteiner o
-      # GitHub forca HOME=/github/home, mas a imagem gost-ci fixa
-      # CARGO_HOME=/root/.cargo; a config vai pros DOIS lugares, senao
-      # o cargo nao le o indice do registro gambi.
+      # Em job de conteiner o GitHub forca HOME=/github/home, mas a
+      # imagem gost-ci fixa CARGO_HOME=/root/.cargo; a config vai pros
+      # DOIS lugares, senao o cargo nao le o indice do registro da Gambi.
       - name: "Configure Cargo Registry"
         run: |
           for DEST in "$HOME/.cargo" ${CARGO_HOME:+"$CARGO_HOME"}; do
@@ -54,9 +55,9 @@ jobs:
       - name: "Format Check"
         run: cargo fmt --check
 
-      # So no_proxy minusculo (ticket #221): o compilador de workflows
-      # do GitHub rejeita o arquivo inteiro se a variante em maiusculas
-      # aparece junto no mesmo mapa env. No canonico o par pode ficar.
+      # So no_proxy minusculo: o compilador de workflows do GitHub
+      # rejeita o arquivo inteiro se a variante em maiusculas aparece
+      # junto no mesmo mapa env.
       - name: "Clippy Check (Zero Warnings)"
         env:
           no_proxy: "localhost,127.0.0.1,::1"
@@ -87,3 +88,281 @@ jobs:
           if command -v sccache >/dev/null 2>&1; then
             sccache --show-stats || true
           fi
+
+  # Build multiarch portado do antigo job `deploy-banca` do workflow
+  # da forja (mesmos artefatos, mesmas condicoes de disparo). A
+  # publicacao em si fica no job `publish` (runner padrao, com `gh`),
+  # e a entrega final na Banca e despachada pelo Gossnab a partir do
+  # manifesto do `notify` — mesmo destino, transporte novo.
+  deploy-banca:
+    name: "Build & Publish CCCP Multiarch to Banca"
+    needs: [test]
+    if: success() && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/lumenpink/gost-ci-cross:latest
+    steps:
+      - name: "Checkout repository"
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: "Registrar workspace como safe.directory"
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: "Determine Release Channel and Version"
+        id: meta
+        run: |
+          REF="${{ github.ref }}"
+          if [[ "$REF" == refs/tags/v* ]]; then
+            CHANNEL="stable"
+            VERSION="${REF#refs/tags/v}"
+          else
+            CHANNEL="nightly"
+            BASE_VER=$(head -n 1 VERSION 2>/dev/null | cut -d'+' -f1 | tr -d ' \r\n' || echo "3.2.0-dev")
+            GIT_SHA=$(git rev-parse --short HEAD)
+            DATE_STAMP=$(date +%Y%m%d)
+            VERSION="${BASE_VER}+${DATE_STAMP}.${GIT_SHA}"
+          fi
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "★ Canal: $CHANNEL | Versão: $VERSION"
+
+      - name: "Configure Cargo Registry"
+        run: |
+          for DEST in "$HOME/.cargo" ${CARGO_HOME:+"$CARGO_HOME"}; do
+            mkdir -p "$DEST"
+            printf '[registries.gambi]\nindex = "sparse+https://gambi.2lp.in/api/packages/lumen/cargo/"\n[registries.lumen]\nindex = "sparse+https://gambi.2lp.in/api/packages/lumen/cargo/"\n' > "$DEST/config.toml"
+          done
+
+      - name: "Build Standalone Shell Script Bundle"
+        run: |
+          ./combine.sh
+          chmod +x cccp.sh
+
+      - name: "Compile CCCP Multiarch Binaries"
+        run: |
+          echo "★ [1/3] Compilando x86_64-unknown-linux-musl (Linux AMD64)..."
+          RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-static" \
+          cargo zigbuild --release --target x86_64-unknown-linux-musl -p cccp || \
+          RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-static" \
+          cargo build --release --target x86_64-unknown-linux-musl -p cccp
+
+          echo "★ [2/3] Compilando aarch64-unknown-linux-musl (Linux ARM64)..."
+          RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-static" \
+          cargo zigbuild --release --target aarch64-unknown-linux-musl -p cccp || \
+          RUSTFLAGS="-C target-feature=+crt-static -C link-arg=-static" \
+          cargo build --release --target aarch64-unknown-linux-musl -p cccp
+
+          echo "★ [3/3] Compilando x86_64-pc-windows-gnu (Windows AMD64)..."
+          cargo zigbuild --release --target x86_64-pc-windows-gnu -p cccp || \
+            cargo build --release --target x86_64-pc-windows-gnu -p cccp
+
+          echo "★ Validando que binários musl são puramente estáticos sem interpretador dinâmico..."
+          readelf -l target/x86_64-unknown-linux-musl/release/cccp | grep -q "program interpreter" && {
+            echo "ERRO CRÍTICO: target/x86_64-unknown-linux-musl/release/cccp contém interpretador dinâmico!"
+            exit 1
+          } || echo "✓ target/x86_64-unknown-linux-musl/release/cccp é 100% estático."
+
+          echo "★ Executando teste de fumaça no executável compilado..."
+          ./target/x86_64-unknown-linux-musl/release/cccp --version
+
+      - name: "Package Artifacts & Generate Checksums"
+        run: |
+          VERSION="${{ steps.meta.outputs.version }}"
+          mkdir -p dist/packages
+
+          # 1. Empacotar Linux AMD64
+          if [ -f target/x86_64-unknown-linux-musl/release/cccp ]; then
+            tar -czf "dist/packages/cccp-${VERSION}-linux-amd64.tar.gz" \
+              -C target/x86_64-unknown-linux-musl/release cccp \
+              -C "$PWD" cccp.sh install.sh README.md LICENSE 2>/dev/null || \
+            tar -czf "dist/packages/cccp-${VERSION}-linux-amd64.tar.gz" \
+              -C target/x86_64-unknown-linux-musl/release cccp
+          fi
+
+          # 2. Empacotar Linux ARM64
+          if [ -d target/aarch64-unknown-linux-musl/release ]; then
+            tar -czf "dist/packages/cccp-${VERSION}-linux-arm64.tar.gz" \
+              -C target/aarch64-unknown-linux-musl/release cccp \
+              -C "$PWD" cccp.sh install.sh README.md LICENSE 2>/dev/null || \
+            tar -czf "dist/packages/cccp-${VERSION}-linux-arm64.tar.gz" \
+              -C target/aarch64-unknown-linux-musl/release cccp
+          fi
+
+          # 3. Empacotar Windows AMD64
+          if [ -d target/x86_64-pc-windows-gnu/release ]; then
+            cd target/x86_64-pc-windows-gnu/release
+            zip -j "$GITHUB_WORKSPACE/dist/packages/cccp-${VERSION}-windows-amd64.zip" \
+              cccp.exe "$GITHUB_WORKSPACE/cccp.sh" "$GITHUB_WORKSPACE/install.sh" "$GITHUB_WORKSPACE/README.md" "$GITHUB_WORKSPACE/LICENSE" 2>/dev/null || \
+            zip -j "$GITHUB_WORKSPACE/dist/packages/cccp-${VERSION}-windows-amd64.zip" \
+              cccp.exe
+            cd "$GITHUB_WORKSPACE"
+          fi
+
+          # 4. Incluir standalone cccp.sh e install.sh no diretório de pacotes
+          cp cccp.sh "dist/packages/cccp.sh"
+          cp install.sh "dist/packages/install.sh"
+
+          # 5. Empacotar o site estático (bundle que o Kombinat implanta na Banca)
+          if [ -d site ]; then
+            tar -czf dist/site.tar.gz -C site .
+          fi
+
+          cd dist/packages
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+          cd "$GITHUB_WORKSPACE"
+
+      - name: "Upload dist (packages + site bundle)"
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-cccp
+          path: |
+            dist/packages
+            dist/site.tar.gz
+          if-no-files-found: error
+
+      - name: "Sccache Telemetry & Stats"
+        if: always()
+        run: |
+          if command -v sccache >/dev/null 2>&1; then
+            sccache --show-stats || true
+          fi
+
+  # Publica os artefatos como assets de release do GitHub e emite os
+  # descritores que o `notify` monta em manifesto. Runner padrao
+  # (tem `gh` e `jq`); nenhum segredo alem do GITHUB_TOKEN.
+  publish:
+    name: "Publish Release Assets & Descriptors"
+    needs: [deploy-banca]
+    if: success() && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: "Checkout repository"
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: "Determine Release Channel and Version"
+        id: rel
+        run: |
+          REF="${{ github.ref }}"
+          if [[ "$REF" == refs/tags/v* ]]; then
+            CHANNEL="stable"
+            VERSION="${REF#refs/tags/v}"
+          else
+            CHANNEL="nightly"
+            BASE_VER=$(head -n 1 VERSION 2>/dev/null | cut -d'+' -f1 | tr -d ' \r\n' || echo "3.2.0-dev")
+            GIT_SHA=$(git rev-parse --short HEAD)
+            DATE_STAMP=$(date +%Y%m%d)
+            VERSION="${BASE_VER}+${DATE_STAMP}.${GIT_SHA}"
+          fi
+          echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "★ Canal: $CHANNEL | Versão: $VERSION"
+
+      - name: "Download dist"
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-cccp
+          path: dist-root
+
+      - name: "Publish Artifacts to GitHub Release"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          CHANNEL="${{ steps.rel.outputs.channel }}"
+          VERSION="${{ steps.rel.outputs.version }}"
+          if [ "$CHANNEL" = "stable" ]; then
+            REL="v${VERSION}"
+            gh release view "$REL" >/dev/null 2>&1 || gh release create "$REL" --title "cccp ${VERSION}"
+          else
+            REL="latest"
+            gh release view latest >/dev/null 2>&1 || gh release create latest --prerelease --title "latest (CI)"
+          fi
+          echo "REL=$REL" >> "$GITHUB_ENV"
+
+          for PKG in dist-root/packages/*; do
+            [ -f "$PKG" ] || continue
+            gh release upload "$REL" "$PKG" --clobber
+          done
+          if [ -f dist-root/site.tar.gz ]; then
+            gh release upload "$REL" dist-root/site.tar.gz --clobber
+          fi
+
+      - name: "Generate Artifact Descriptors"
+        run: |
+          VERSION="${{ steps.rel.outputs.version }}"
+          BASE_URL="https://github.com/${{ github.repository }}/releases/download/${REL}"
+          mkdir -p descriptors
+          emit() {
+            local file="$1" type="$2"
+            local name digest
+            name=$(basename "$file")
+            digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
+            jq -n --arg type "$type" --arg name "$name" --arg version "$VERSION" \
+              --arg location "${BASE_URL}/${name}" --arg digest "$digest" \
+              '{type: $type, name: $name, version: $version, location: $location, digest: $digest}' \
+              > "descriptors/${name}.json"
+          }
+          for PKG in dist-root/packages/*; do
+            [ -f "$PKG" ] || continue
+            emit "$PKG" "binary"
+          done
+          if [ -f dist-root/site.tar.gz ]; then
+            emit dist-root/site.tar.gz "site"
+          fi
+          ls -l descriptors
+
+      - name: "Upload descriptors"
+        uses: actions/upload-artifact@v4
+        with:
+          name: descriptor-cccp
+          path: descriptors/*.json
+          if-no-files-found: error
+
+  notify:
+    # Fase final canônica (gossnab#112): avisa o Gossnab uma
+    # única vez por (repo, SHA), com o manifesto de artefatos.
+    needs: [test, deploy-banca, publish]
+    if: success()
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Baixar os descritores dos artefatos
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: descriptor-*
+          path: descriptors
+          merge-multiple: true
+      - name: Montar o manifesto
+        id: manifest
+        run: |
+          count=$(find descriptors -name '*.json' 2>/dev/null | wc -l)
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+          if [ "$count" -gt 0 ]; then
+            jq -s '{repo: "${{ github.repository }}", sha: "${{ github.sha }}", artifacts: .}' descriptors/*.json > ci-manifest.json
+          fi
+      - name: Publicar o manifesto na release latest
+        if: steps.manifest.outputs.count != '0'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view latest >/dev/null 2>&1 || gh release create latest --prerelease --title "latest (CI)"
+          gh release upload latest ci-manifest.json --clobber
+      - name: Notificar o Gossnab (ci_ready)
+        if: steps.manifest.outputs.count != '0'
+        env:
+          GOSSNAB_NOTIFY_SECRET: ${{ secrets.GOSSNAB_NOTIFY_SECRET }}
+        run: |
+          sig=$(openssl dgst -sha256 -hmac "$GOSSNAB_NOTIFY_SECRET" ci-manifest.json | sed 's/^.*= //')
+          curl -fsS -X POST https://gossnab.2lp.in/api/v1/webhooks/github \
+            -H "X-GitHub-Event: ci_ready" \
+            -H "X-Hub-Signature-256: sha256=$sig" \
+            -H "Content-Type: application/json" \
+            --data-binary @ci-manifest.json

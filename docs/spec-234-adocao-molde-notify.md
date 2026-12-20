@@ -107,6 +107,22 @@ O merge e a prova de ponta pós-merge (run completo na `main`:
 checks + publish + notify, manifesto na URL padronizada) acontecem
 depois do provisionamento, com o laudo ph9 completado nessa hora.
 
+## Nota de implementação (ph5)
+
+- A publicação foi separada num job `publish` próprio (runner
+  padrão do GitHub, com `gh` e `jq` garantidos — os mesmos do job
+  `notify` do molde): o `deploy-banca` (contêiner `gost-ci-cross`)
+  builda, empacota e sobe o `dist` como artefato de workflow; o
+  `publish` baixa, sobe os assets pra release e emite os
+  descritores. O `notify` fecha com `needs: [test, deploy-banca,
+  publish]`. Build e artefatos são idênticos aos do job original;
+  a separação só move a etapa que depende de `gh`, cuja presença
+  dentro da imagem `gost-ci-cross` não é garantida.
+- Em `pull_request` e em `workflow_dispatch` fora da `main`/tag,
+  `deploy-banca` e `publish` são pulados pela condição de disparo
+  e o `notify` é pulado junto (needs não cumprido) — PR prova
+  checks, não notifica.
+
 ## Aceite (do ticket, com o desenho acima)
 
 - `main` sem `.forgejo/workflows/` — após o merge desbloqueado;
