@@ -91,6 +91,28 @@ pelo mesmo caminho, sem código por handler.
 - Bloqueio de `git commit` direto sem autorização: continua papel do
   hook pre-commit.
 
+## Validação — fase 7 (mutação manual do diff)
+
+O `cccp mutate` (cargo-mutants 27.1.0) está incompatível com o comando
+que o Maestro monta (`--in-diff` sem valor) e a baseline local tem
+vermelhos ambientais pré-existentes; seguindo o precedente da spec-212,
+a mutação foi manual, sobre o diff deste ticket, com a suíte
+`version_advance_commit_test` como oráculo. Quatro mutantes, todos
+mortos:
+
+1. Guarda `CCCP_RELEASE_TAG` removida do núcleo → o teste da guarda de
+   release falha (VERSION seria reescrito). **Morto.**
+2. Contador do prerelease `+ 1` → `+ 2` → os testes de commit sem hook,
+   com hook e de close falham (versão pularia para `dev.3`). **Morto.**
+3. Chamada de avanço em `execute_commit` substituída por `Skipped` →
+   os testes de commit sem hook e de close falham (é o defeito
+   original). **Morto.**
+4. `VersionAdvance::Failed` ignorado em `execute_commit` → o teste de
+   aborto por falha de avanço falha. **Morto** — este mutante nasceu de
+   uma lacuna real: a suíte não cobria o caminho `Failed`; o teste
+   `test_commit_aborts_when_version_advance_fails` (trava de índice do
+   git) foi adicionado nesta fase para matá-lo.
+
 ## Critério de aceite (do ticket)
 
 - Repo de teste sem hooks (ou `core.hooksPath=/dev/null`): `cccp commit`

@@ -212,6 +212,32 @@ fn test_close_advances_version_via_same_path() {
     assert!(head_files(p).contains("VERSION"));
 }
 
+/// (e) Falha no avanço (stage impossível: `.git/index.lock` presente)
+/// aborta o commit com erro — nada de commitar em silêncio com a versão
+/// errada no caminho canônico.
+#[test]
+fn test_commit_aborts_when_version_advance_fails() {
+    let _guard = env_lock();
+    clean_guard_env();
+    let repo = setup_repo();
+    let p = repo.path();
+    git(p, &["config", "core.hooksPath", "/dev/null"]);
+    seed_initial_commit(p);
+    stage_change(p);
+
+    // Trava o índice: o `git add` do avanço vai falhar (Failed).
+    fs::write(p.join(".git/index.lock"), "").unwrap();
+
+    let theme = Theme::init(true);
+    let result = execute_commit("feat: nao deveria commitar", &commit_opts(p), &theme);
+    assert!(
+        result.is_err(),
+        "falha de avanço deve abortar com Err, veio: {:?}",
+        result
+    );
+    assert_eq!(commit_count(p), "1", "nenhum commit pode nascer");
+}
+
 /// (d) Com `CCCP_RELEASE_TAG=1`, o commit via cccp preserva a versão limpa
 /// gravada pelo `cccp tag` (a guarda vale também fora do hook).
 #[test]
