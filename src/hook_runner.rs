@@ -423,30 +423,47 @@ pub fn run_post_merge(
     Ok(0)
 }
 
-/// Handler for the `pre-commit` git hook
-pub fn run_pre_commit(repo: &GitRepo, theme: &Theme, verbose: u8) -> Result<i32, String> {
-    let is_authorized = std::env::var("CCCP_MAESTRO_ACTIVE").as_deref() == Ok("1")
-        || std::env::var("CCCP_BYPASS_LOCKS").as_deref() == Ok("1")
-        || std::env::var("CI").is_ok()
-        || std::env::var("GITHUB_ACTIONS").is_ok()
-        || std::env::var("FORGEJO_ACTIONS").is_ok();
+/// Resultado do avanço de VERSION para o commit nascente (spec-228).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum VersionAdvance {
+    /// VERSION avançado, manifestos sincronizados e tudo staged.
+    Advanced(String),
+    /// VERSION já estava no valor calculado para o commit nascente
+    /// (segunda execução sobre o mesmo estado pré-commit: no-op).
+    AlreadyCurrent(String),
+    /// Guarda ativa (`HOOK_ACTIVE`/`CCCP_RELEASE_TAG`) ou repo sem VERSION.
+    Skipped,
+    /// O avanço foi tentado mas falhou (escrita do VERSION ou stage).
+    Failed(String),
+}
 
-    if !is_authorized {
-        eprint!("{}", pre_commit_blocked_message(theme));
-        return Ok(1);
-    }
-
+/// Núcleo único do avanço de VERSION por commit (spec-228, ticket #228).
+///
+/// Calcula a versão preditiva do commit nascente (`dev.<commits + 1>` +
+/// build), escreve o VERSION, sincroniza os manifestos do projeto e faz o
+/// stage de tudo. É chamado pelo hook `pre-commit` e pelo caminho canônico
+/// de commit do Maestro (`execute_commit`), para que o avanço não dependa
+/// de o git ter invocado o hook.
+///
+/// Idempotente por construção: o cálculo é função do estado pré-commit,
+/// então quem roda em segundo encontra o VERSION já no valor alvo e
+/// devolve [`VersionAdvance::AlreadyCurrent`] sem reescrever nada.
+pub fn advance_version_for_commit(
+    repo: &GitRepo,
+    theme: &Theme,
+    verbose: u8,
+) -> Result<VersionAdvance, String> {
     // HOOK_ACTIVE evita recursão entre hooks; CCCP_RELEASE_TAG preserva a versão limpa
-    // gravada por `cccp tag` (senão o pre-commit reescreveria VERSION para `-dev.<N>`).
+    // gravada por `cccp tag` (senão o avanço reescreveria VERSION para `-dev.<N>`).
     if std::env::var("HOOK_ACTIVE").as_deref() == Ok("1")
         || std::env::var("CCCP_RELEASE_TAG").as_deref() == Ok("1")
     {
-        return Ok(0);
+        return Ok(VersionAdvance::Skipped);
     }
 
     let version_file = repo.root_dir.join("VERSION");
     if !version_file.is_file() {
-        return Ok(0);
+        return Ok(VersionAdvance::Skipped);
     }
 
     let config = Config::load_hierarchical(Some(&repo.root_dir));
@@ -455,7 +472,7 @@ pub fn run_pre_commit(repo: &GitRepo, theme: &Theme, verbose: u8) -> Result<i32,
 
     let predicted = crate::semver_calc::calculate_version(repo, default_base, no_v, None)?;
 
-    // For the upcoming commit in pre-commit, the commit count is commits_since_tag + 1
+    // For the upcoming commit, the commit count is commits_since_tag + 1
     let next_commits_count = repo.commits_since_tag.len() + 1;
     let pre_str = format!("dev.{}", next_commits_count);
     let short_id = if repo.head_short_id.is_empty() {
@@ -480,7 +497,10 @@ pub fn run_pre_commit(repo: &GitRepo, theme: &Theme, verbose: u8) -> Result<i32,
                     e
                 );
             }
-            return Ok(0);
+            return Ok(VersionAdvance::Failed(format!(
+                "Failed to parse target version '{}': {}",
+                predicted.target_version, e
+            )));
         }
     };
 
@@ -500,50 +520,77 @@ pub fn run_pre_commit(repo: &GitRepo, theme: &Theme, verbose: u8) -> Result<i32,
         .trim()
         .to_string();
 
-    if current_content != new_version {
-        if let Err(e) = std::fs::write(&version_file, format!("{}\n", new_version)) {
-            eprintln!(
-                "{}: Failed to write VERSION file: {}",
-                theme.yellow("Warning"),
-                e
-            );
-            return Ok(0);
-        }
-
-        let manifest_files =
-            crate::semver_calc::sync_project_manifests(&repo.root_dir, &new_version)
-                .unwrap_or_default();
-        let mut git_add_args = vec!["add".to_string(), "VERSION".to_string()];
-        for f in &manifest_files {
-            git_add_args.push(f.to_string_lossy().to_string());
-        }
-
-        let status = Command::new("git")
-            .args(&git_add_args)
-            .current_dir(&repo.root_dir)
-            .status();
-
-        match status {
-            Ok(s) if s.success() => {
-                if verbose > 0 {
-                    println!(
-                        "{} Pre-commit: VERSION synchronized to '{}'.",
-                        theme.green("✓"),
-                        new_version
-                    );
-                }
-            }
-            _ => {
-                if verbose > 0 {
-                    eprintln!(
-                        "{}: Failed to stage VERSION file during pre-commit.",
-                        theme.yellow("Warning")
-                    );
-                }
-            }
-        }
+    if current_content == new_version {
+        return Ok(VersionAdvance::AlreadyCurrent(new_version));
     }
 
+    if let Err(e) = std::fs::write(&version_file, format!("{}\n", new_version)) {
+        eprintln!(
+            "{}: Failed to write VERSION file: {}",
+            theme.yellow("Warning"),
+            e
+        );
+        return Ok(VersionAdvance::Failed(format!(
+            "Failed to write VERSION file: {}",
+            e
+        )));
+    }
+
+    let manifest_files = crate::semver_calc::sync_project_manifests(&repo.root_dir, &new_version)
+        .unwrap_or_default();
+    let mut git_add_args = vec!["add".to_string(), "VERSION".to_string()];
+    for f in &manifest_files {
+        git_add_args.push(f.to_string_lossy().to_string());
+    }
+
+    let status = Command::new("git")
+        .args(&git_add_args)
+        .current_dir(&repo.root_dir)
+        .status();
+
+    match status {
+        Ok(s) if s.success() => {
+            if verbose > 0 {
+                println!(
+                    "{} Pre-commit: VERSION synchronized to '{}'.",
+                    theme.green("✓"),
+                    new_version
+                );
+            }
+            Ok(VersionAdvance::Advanced(new_version))
+        }
+        _ => {
+            if verbose > 0 {
+                eprintln!(
+                    "{}: Failed to stage VERSION file during pre-commit.",
+                    theme.yellow("Warning")
+                );
+            }
+            Ok(VersionAdvance::Failed(
+                "Failed to stage VERSION file during version advance".to_string(),
+            ))
+        }
+    }
+}
+
+/// Handler for the `pre-commit` git hook
+pub fn run_pre_commit(repo: &GitRepo, theme: &Theme, verbose: u8) -> Result<i32, String> {
+    let is_authorized = std::env::var("CCCP_MAESTRO_ACTIVE").as_deref() == Ok("1")
+        || std::env::var("CCCP_BYPASS_LOCKS").as_deref() == Ok("1")
+        || std::env::var("CI").is_ok()
+        || std::env::var("GITHUB_ACTIONS").is_ok()
+        || std::env::var("FORGEJO_ACTIONS").is_ok();
+
+    if !is_authorized {
+        eprint!("{}", pre_commit_blocked_message(theme));
+        return Ok(1);
+    }
+
+    // O avanço em si mora no núcleo compartilhado (spec-228). No hook, a
+    // semântica histórica de falha de avanço é consultiva: o núcleo já
+    // imprimiu o aviso e o commit segue — quem exige fail-fast é o caminho
+    // canônico (`execute_commit`).
+    let _ = advance_version_for_commit(repo, theme, verbose)?;
     Ok(0)
 }
 

@@ -59,6 +59,30 @@ pub fn execute_commit(message: &str, opts: &CommitOptions, theme: &Theme) -> Res
         }
     }
 
+    // Avanço de VERSION sem depender de hook (spec-228, ticket #228): o
+    // caminho canônico de commit executa o mesmo núcleo do hook pre-commit
+    // antes de commitar, para o VERSION avançar também onde o hook não
+    // dispara. Falha de avanço aborta o commit com erro claro — commitar
+    // em silêncio com a versão errada é o defeito que o ticket corrige.
+    // Sem repo git legível, quem produz o erro é o próprio `git commit`.
+    if let Ok(repo) = crate::git::GitRepo::open(opts.dir.as_deref()) {
+        match crate::hook_runner::advance_version_for_commit(&repo, theme, 0) {
+            Ok(crate::hook_runner::VersionAdvance::Failed(reason)) => {
+                return Err(format!(
+                    "Falha ao avançar o VERSION antes do commit (spec-228): {}",
+                    reason
+                ));
+            }
+            Ok(_) => {}
+            Err(e) => {
+                return Err(format!(
+                    "Falha ao calcular o avanço do VERSION antes do commit (spec-228): {}",
+                    e
+                ));
+            }
+        }
+    }
+
     // Create a temporary file with the commit message
     let mut temp = NamedTempFile::new()
         .map_err(|e| format!("Failed to create temporary commit file: {}", e))?;
