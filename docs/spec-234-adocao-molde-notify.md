@@ -130,3 +130,40 @@ depois do provisionamento, com o laudo ph9 completado nessa hora.
 - destino do `deploy-banca` registrado no fechamento: transporte
   novo (assets de release do GitHub + despacho de CD do Gossnab
   via manifesto), destino final inalterado (Banca).
+
+## Retomada 2026-12-21 — OIDC e desacoplamento (supersede o desenho HMAC)
+
+- gossnab#119 (receptor valida JWT OIDC e aposentou o HMAC, com
+  prova viva) e gossnab#120 (molde gera o `notify` via OIDC)
+  fecharam com entrega provada. O bloqueio do segredo registrado
+  na ph3 **se dissolveu**: não há segredo de notify nesta rota, e
+  a parada antes do merge perde o motivo.
+- O snippet do `notify` foi atualizado pra forma vigente do
+  molde: `permissions` ganha `id-token: write`; o token OIDC do
+  run é obtido com a audiência declarada e enviado como
+  `Authorization: Bearer $token`; manifesto (`{repo, sha,
+  artifacts}`) e publicação na release `latest` inalterados.
+- Desacoplamento (gossnab#124; decisão da Lumen de 2026-12-21,
+  registrada neste ticket): a URL do Gossnab e a audiência vêm
+  de variáveis do repo (`vars.GOSSNAB_URL`,
+  `vars.GOSSNAB_AUDIENCE`) — nenhum literal de endpoint no
+  workflow — e sem as variáveis o job inteiro é **pulado como
+  verde** (guarda no `if` do job). O scaffold do gossnab ainda
+  gera a forma com os literais do #120 (#124 segue aberto);
+  este repo aplica o contrato do #124 à frente do molde, e a
+  divergência fica registrada pra frente do molde fechar na
+  fonte.
+- Novo bloqueio nomeado (não trava o merge): a credencial
+  GitHub da Blau (PAT fine-grained: Administration, Contents,
+  Pull requests, Workflows) **não tem a permissão de
+  Variables** — `GET` e `POST
+  /repos/lumenpink/cccp/actions/variables` devolvem 403
+  ("Resource not accessible by personal access token"). As
+  variáveis `GOSSNAB_URL=https://gossnab.2lp.in` e
+  `GOSSNAB_AUDIENCE=gossnab.2lp.in` (valores públicos do
+  contrato, nada sensível) precisam ser criadas pela Lumen na
+  UI do GitHub (repo `lumenpink/cccp` → Settings → Secrets and
+  variables → Actions → Variables) ou por credencial com essa
+  permissão. Sem elas, o `notify` pula verde por desenho; com
+  elas, notifica — a prova viva do disparo fica pra primeira
+  execução com as variáveis setadas.
