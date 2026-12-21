@@ -167,3 +167,24 @@ depois do provisionamento, com o laudo ph9 completado nessa hora.
   permissão. Sem elas, o `notify` pula verde por desenho; com
   elas, notifica — a prova viva do disparo fica pra primeira
   execução com as variáveis setadas.
+
+## Adendo 2026-12-21 — conserto do passo de publicação do manifesto no `notify`
+
+Primeira execução real do `notify` (run 50831801296,
+`workflow_dispatch` na main `c70da5c`, já com as variáveis
+setadas via tulipa-infra#244): checks, deploy-banca e publish
+verdes; o `notify` montou o manifesto mas o passo "Publicar o
+manifesto na release latest" morreu com `fatal: not a git
+repository`. Causa raiz: o job `notify` não faz checkout e o
+`gh release` sem `--repo` infere o repositório pelo remote git
+do diretório de trabalho.
+
+Conserto (branch curta + PR, exceção ci da norma): o job segue
+sem checkout e os três `gh release` do passo (view, create,
+upload) nomeiam o repositório explicitamente com
+`--repo "${{ github.repository }}"`. Adicionar checkout foi a
+alternativa recusada: arrasta o repo inteiro pra um job cuja
+função é baixar descritores e fazer dois HTTPs, e esconde o
+defeito real (dependência implícita de contexto git). O mesmo
+defeito estrutural existe no snippet do molde — registrado no
+gossnab#124 pra correção na fonte.
