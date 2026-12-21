@@ -1,11 +1,14 @@
 use std::fs;
 use std::path::Path;
 
-// Contrato vigente: spec-234 (adoção do molde notify, gossnab#112).
-// TODA a CI deste repo roda no GitHub: checks, build/publish e a
-// fase final `notify`. O workflow da forja foi removido — o contrato
-// anterior (spec-221, espelho de checks + publish exclusivo da
-// forja) foi aposentado pela decisão da Lumen de 2026-12-20.
+// Contrato vigente: spec-234 (adoção do molde notify, gossnab#112),
+// na forma vigente do molde: autenticação OIDC (gossnab#120, sem
+// segredo por repo) e endpoints por variável do repo com skip verde
+// sem a variável (gossnab#124). TODA a CI deste repo roda no GitHub:
+// checks, build/publish e a fase final `notify`. O workflow da
+// forja foi removido — o contrato anterior (spec-221, espelho de
+// checks + publish exclusivo da forja) foi aposentado pela decisão
+// da Lumen de 2026-12-20.
 
 fn read_github_workflow() -> String {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -71,7 +74,8 @@ fn test_github_workflow_is_the_single_ci_with_checks_deploy_and_notify() {
         "publish deve subir os artefatos como assets de release do GitHub"
     );
 
-    // Fase final notify, canônica do molde (gossnab#112).
+    // Fase final notify, canônica do molde (gossnab#112, na forma
+    // OIDC do #120 e desacoplada do #124).
     assert!(
         content.contains("needs: [test, deploy-banca, publish]"),
         "notify deve ter needs em todos os jobs do workflow"
@@ -88,23 +92,51 @@ fn test_github_workflow_is_the_single_ci_with_checks_deploy_and_notify() {
         content.contains("X-GitHub-Event: ci_ready"),
         "notify deve enviar o evento ci_ready ao Gossnab"
     );
+
+    // Autenticação OIDC (gossnab#120): token efêmero do próprio
+    // run, nenhum segredo de notify em repo nenhum.
     assert!(
-        content.contains("X-Hub-Signature-256: sha256=$sig"),
-        "notify deve assinar o payload com HMAC-SHA256"
+        content.contains("id-token: write"),
+        "notify deve declarar a permissão id-token: write pro token OIDC"
     );
     assert!(
-        content.contains("secrets.GOSSNAB_NOTIFY_SECRET"),
-        "notify deve ler o segredo dos Actions secrets (GOSSNAB_NOTIFY_SECRET)"
+        content.contains("ACTIONS_ID_TOKEN_REQUEST_TOKEN"),
+        "notify deve obter o token OIDC do run"
+    );
+    assert!(
+        content.contains("Authorization: Bearer $token"),
+        "notify deve enviar o token OIDC como Authorization Bearer"
+    );
+
+    // Desacoplamento (gossnab#124): endpoint e audiência vêm de
+    // variáveis do repo; sem a variável, o job é pulado como verde
+    // e um clone sem a infra roda a esteira inteira verde.
+    assert!(
+        content.contains("vars.GOSSNAB_URL"),
+        "notify deve ler a URL do Gossnab de vars.GOSSNAB_URL"
+    );
+    assert!(
+        content.contains("vars.GOSSNAB_AUDIENCE"),
+        "notify deve ler a audiência do token OIDC de vars.GOSSNAB_AUDIENCE"
+    );
+    assert!(
+        content.contains("vars.GOSSNAB_URL != ''"),
+        "notify deve ser pulado como verde sem GOSSNAB_URL setada"
     );
 
     // Proibições que seguem valendo: nada de publicar na forja, nada
-    // de imagem pelo registro interno, e o par no_proxy/NO_PROXY no
-    // mesmo env (o compilador de workflows do GitHub rejeita o
-    // arquivo inteiro com ele).
+    // de imagem pelo registro interno, nada do segredo aposentado
+    // nem de assinatura HMAC, nenhum endpoint do Gossnab em literal
+    // (só via variável do repo), e o par no_proxy/NO_PROXY no mesmo
+    // env (o compilador de workflows do GitHub rejeita o arquivo
+    // inteiro com ele).
     for forbidden in [
         "api/packages/lumen/generic",
         "gambi.2lp.in/lumen/gost-ci-cross",
         "NO_PROXY",
+        "GOSSNAB_NOTIFY_SECRET",
+        "X-Hub-Signature-256",
+        "gossnab.2lp.in",
     ] {
         assert!(
             !content.contains(forbidden),
