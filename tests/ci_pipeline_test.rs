@@ -54,7 +54,7 @@ fn test_publish_artifacts_dry_run() {
 #[test]
 fn test_ci_workflow_compiles_linux_amd64_musl() {
     let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let workflow_path = manifest_dir.join(".forgejo/workflows/ci.yml");
+    let workflow_path = manifest_dir.join(".github/workflows/ci.yml");
     let workflow = fs::read_to_string(&workflow_path).expect("ci.yml must exist");
     assert!(
         workflow.contains("x86_64-unknown-linux-musl"),
@@ -142,31 +142,26 @@ fn test_cargo_toml_disables_git2_default_features() {
 }
 
 #[test]
-fn test_ci_workflow_overwrites_generic_packages_with_delete_before_put() {
+fn test_ci_workflow_publishes_release_assets_with_clobber_and_no_generic_packages() {
+    // Contrato novo (spec-234): a CI não publica mais nos Generic
+    // Packages da Gambi — os artefatos viram assets de release do
+    // GitHub, sobrescritos com --clobber (o equivalente ao antigo
+    // DELETE-antes-do-PUT do alias nightly).
     let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let workflow_path = manifest_dir.join(".forgejo/workflows/ci.yml");
+    let workflow_path = manifest_dir.join(".github/workflows/ci.yml");
     let workflow = fs::read_to_string(&workflow_path).expect("ci.yml must exist");
 
-    let target_endpoint = "api/packages/lumen/generic/cccp/nightly/cccp-linux-amd64";
     assert!(
-        workflow.contains(target_endpoint),
-        "Workflow deve conter o endpoint do generic packages para cccp-linux-amd64"
+        !workflow.contains("api/packages/lumen/generic"),
+        "Workflow não deve mais publicar nos Generic Packages da Gambi"
     );
-
-    // Deve conter DELETE explícito para evitar 409 Conflict
     assert!(
-        workflow.contains("-X DELETE") && workflow.contains(target_endpoint),
-        "Workflow deve executar DELETE prévio contra o endpoint para sobrescrever o pacote sem 409 Conflict"
+        workflow.contains("gh release upload") && workflow.contains("--clobber"),
+        "Workflow deve publicar assets de release com sobrescrita (--clobber)"
     );
-
-    // O DELETE deve preceder o PUT de sobrescrita do alias nightly
-    let delete_pos = workflow
-        .find("-X DELETE")
-        .expect("DELETE deve estar presente");
-    let after_delete = &workflow[delete_pos..];
     assert!(
-        after_delete.contains("-X PUT") && after_delete.contains(target_endpoint),
-        "A requisição DELETE deve preceder a requisição PUT para garantir sobrescrita limpa no alias nightly"
+        workflow.contains("releases/download/${REL}"),
+        "Descritores devem apontar pra URL de download da release publicada"
     );
 }
 
@@ -262,7 +257,7 @@ fn test_ci_pipeline_musl_static_mutation_checks() {
 #[test]
 fn test_ci_workflow_scopes_no_proxy_on_clippy() {
     let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let workflow_path = manifest_dir.join(".forgejo/workflows/ci.yml");
+    let workflow_path = manifest_dir.join(".github/workflows/ci.yml");
     let workflow = fs::read_to_string(&workflow_path).expect("ci.yml must exist");
     let clippy_idx = workflow
         .find("Clippy Check (Zero Warnings)")
@@ -410,12 +405,20 @@ fn test_ci_pipeline_mutation_edge_cases() {
 
 #[test]
 fn test_ci_workflow_rotates_catalog_json_with_manifest() {
+    // Contrato novo (spec-234): em vez de pacotes de staging pros
+    // Generic Packages, o workflow monta o manifesto de artefatos
+    // (ci-manifest.json) e notifica o Gossnab (ci_ready), que
+    // despacha a CD pro Kombinat. Deploy direto continua proibido.
     let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let workflow_path = manifest_dir.join(".forgejo/workflows/ci.yml");
+    let workflow_path = manifest_dir.join(".github/workflows/ci.yml");
     let workflow = fs::read_to_string(&workflow_path).expect("ci.yml must exist");
     assert!(
-        workflow.contains("api/packages/lumen/generic/cccp/${VERSION}"),
-        "ci.yml deve publicar pacotes de staging nos Generic Packages da Gambi para o Kombinat"
+        workflow.contains("ci-manifest.json"),
+        "ci.yml deve montar e publicar o ci-manifest.json dos artefatos"
+    );
+    assert!(
+        workflow.contains("X-GitHub-Event: ci_ready"),
+        "ci.yml deve notificar o Gossnab com o evento ci_ready"
     );
     assert!(
         !workflow.contains("wrangler") && !workflow.contains("rotate-downloads.py"),
@@ -435,7 +438,7 @@ fn test_ci_workflow_rotates_catalog_json_mutation_check() {
 #[test]
 fn test_ci_workflow_uses_mounted_sccache_uds_without_start_server() {
     let manifest_dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let workflow_path = manifest_dir.join(".forgejo/workflows/ci.yml");
+    let workflow_path = manifest_dir.join(".github/workflows/ci.yml");
     let workflow = fs::read_to_string(&workflow_path).expect("ci.yml must exist");
 
     // Deve confiar no UDS injetado pelo runner, sem iniciar servidores redundantes
