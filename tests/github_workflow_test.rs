@@ -85,7 +85,9 @@ fn test_github_workflow_is_the_single_ci_with_checks_deploy_and_notify() {
         "notify deve montar o ci-manifest.json a partir dos descritores"
     );
     assert!(
-        content.contains("gh release upload latest ci-manifest.json --clobber"),
+        content.contains(
+            "gh release upload latest ci-manifest.json --clobber --repo \"${{ github.repository }}\""
+        ),
         "notify deve publicar o mesmo manifesto na release latest (URL padronizada)"
     );
     assert!(
@@ -141,6 +143,38 @@ fn test_github_workflow_is_the_single_ci_with_checks_deploy_and_notify() {
         assert!(
             !content.contains(forbidden),
             "workflow do GitHub não deve conter '{forbidden}'"
+        );
+    }
+}
+
+#[test]
+fn test_notify_publishes_manifest_without_git_context() {
+    // Defeito provado no run 50831801296 (primeira execução real do
+    // notify, workflow_dispatch na main): o passo "Publicar o
+    // manifesto na release latest" morreu com "fatal: not a git
+    // repository" — o `gh` infere o repositório pelo remote git do
+    // diretório de trabalho, e o job notify NÃO faz checkout.
+    // Contrato corrigido: o job segue sem checkout (job leve, só
+    // baixa descritores) e todo `gh release` do passo nomeia o
+    // repositório explicitamente com --repo.
+    let content = read_github_workflow();
+    let notify_start = content
+        .find("\n  notify:")
+        .expect("workflow deve conter o job notify");
+    let notify = &content[notify_start..];
+
+    assert!(
+        !notify.contains("actions/checkout"),
+        "notify não deve fazer checkout: o conserto é --repo explícito, não contexto git"
+    );
+    for cmd in [
+        "gh release view latest --repo \"${{ github.repository }}\"",
+        "gh release create latest --repo \"${{ github.repository }}\"",
+        "gh release upload latest ci-manifest.json --clobber --repo \"${{ github.repository }}\"",
+    ] {
+        assert!(
+            notify.contains(cmd),
+            "passo de publicação do manifesto no notify deve conter '{cmd}'"
         );
     }
 }

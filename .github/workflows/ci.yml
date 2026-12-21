@@ -359,9 +359,13 @@ jobs:
         if: steps.manifest.outputs.count != '0'
         env:
           GH_TOKEN: ${{ github.token }}
+        # Este job NÃO faz checkout: o `gh` infere o repositório
+        # pelo remote git do diretório e morre com "not a git
+        # repository" (provado no run 50831801296). Todo `gh
+        # release` aqui nomeia o repo explicitamente com --repo.
         run: |
-          gh release view latest >/dev/null 2>&1 || gh release create latest --prerelease --title "latest (CI)"
-          gh release upload latest ci-manifest.json --clobber
+          gh release view latest --repo "${{ github.repository }}" >/dev/null 2>&1 || gh release create latest --repo "${{ github.repository }}" --prerelease --title "latest (CI)"
+          gh release upload latest ci-manifest.json --clobber --repo "${{ github.repository }}"
       - name: Notificar o Gossnab (ci_ready)
         if: steps.manifest.outputs.count != '0'
         run: |
